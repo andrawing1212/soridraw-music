@@ -37,7 +37,7 @@ test('new Note and responsive keys independent, parent and identity fail closed'
  assert(!note(member,flag({[LEGACY_EMBED]:'public',[NOTE_EMBED]:'member','page.musicNote':'off'})).allowed);
  assert(!note(member,old).allowed); // member's new access revoked; no legacy fallback.
 });
-test('hidden client candidate obeys access; publisher never opens it past admin',()=>{
+test('hidden client candidate obeys access; publisher can publish every opened state',()=>{
  for(const mode of ['off','admin','member','public']){
    const data=flag({[LEGACY_EMBED]:'public',[RESPONSIVE_EMBED]:'public',[HIDDEN_EMBED]:mode});
    for(const user of [guest,member,admin]){
@@ -47,8 +47,8 @@ test('hidden client candidate obeys access; publisher never opens it past admin'
      assert.equal(mayRetainHiddenPlayback(evalKey(HIDDEN_EMBED,user,data,false)),false);
    }
    const preview=buildFeatureFlagPublishPreview(old,{[HIDDEN_EMBED]:mode});
-   // Holds with and without the separate admin-test publisher contract.
-   assert.equal(preview.json!==null,mode==='admin'&&isPublishSupported(HIDDEN_EMBED));
+   // Absent already means off, so only an actual change produces a payload.
+   assert.equal(preview.json!==null,mode!=='off'&&isPublishSupported(HIDDEN_EMBED));
  }
  for(const key of [LEGACY_EMBED,RESPONSIVE_EMBED,NOTE_EMBED,HIDDEN_EMBED])assert(FEATURE_DISPLAY[key]);
 });

@@ -42,12 +42,10 @@ export const SERVER_FEATURE_DEFINITIONS: readonly FlagDefinition[] = [
 export const PUBLIC_ONLY_KEYS: readonly string[] = ["page.library"];
 
 /**
- * 이 상태보다 넓게는 게시할 수 없는 키. 숨김 재생은 일반 공개 결정 전이라 off 와 관리자 테스트(admin)만 허용한다.
- * 부모보다 넓게 열 수 없는 규칙(applyChanges)은 그대로 적용된다. member·public 전환은 별도 승인 뒤에만 연다.
+ * 이 상태보다 넓게는 게시할 수 없는 키. 지금은 없다(#1604: 숨김 재생 일반 공개 후보).
+ * 부모보다 넓게 열 수 없는 규칙(applyChanges)은 그대로 적용된다.
  */
-export const MAX_PUBLISH_STATE: Readonly<Record<string, FlagState>> = Object.freeze({
-  "explore.sunoHiddenPlayback": "admin",
-});
+export const MAX_PUBLISH_STATE: Readonly<Record<string, FlagState>> = Object.freeze({});
 
 export const FLAG_PARAMS = {
   preview: "soridraw_feature_flags_preview_v1",

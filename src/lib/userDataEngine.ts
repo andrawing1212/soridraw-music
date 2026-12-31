@@ -900,7 +900,9 @@ const readRemoteCatalogSnapshot = async (
       if (auth.currentUser?.uid !== uid) return null;
       const key = catalogKey(kind, uid);
       const current = catalogMemory.get(key) ?? localSnapshot;
-      const requiredRevision = Math.max(minimumRevision, readKnownRemoteCatalogRevision(kind, uid));
+      // #1604: verification only asks whether this device is behind the Catalog. A
+      // profile token ahead of the Catalog must not discard the server's newer rows.
+      const requiredRevision = verifyOnly ? 0 : Math.max(minimumRevision, readKnownRemoteCatalogRevision(kind, uid));
       // A profile signal or local settlement may have advanced while the GET was in flight.
       if (resolved.revision < Math.max(requiredRevision, current?.revision ?? 0)) {
         // Verification proved the local Catalog is not behind R2: keep it as is.
@@ -920,8 +922,11 @@ const readRemoteCatalogSnapshot = async (
       await writeCatalogSnapshotToLocalCache(kind, uid, visibleResolved);
       if (auth.currentUser?.uid !== uid) return null;
       const latest = catalogMemory.get(key) ?? visibleResolved;
-      if (latest.revision < readKnownRemoteCatalogRevision(kind, uid)) return null;
-      catalogRemoteValidatedSessionKeys.add(key);
+      const behindProfile = latest.revision < readKnownRemoteCatalogRevision(kind, uid);
+      if (behindProfile && !verifyOnly) return null;
+      // Still behind the token: stay unverified, so the next read verifies again
+      // instead of demanding that revision (which would rebuild the Catalog).
+      if (!behindProfile) catalogRemoteValidatedSessionKeys.add(key);
       if (kind === 'musicNote') markMusicNoteCatalogSessionVerified(key, latest.revision);
       markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(latest.itemCount || 0), revision: Number(latest.revision || 0), errorCode: '' });
       return latest;

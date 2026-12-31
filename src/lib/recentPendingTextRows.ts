@@ -15,6 +15,15 @@ export const addPendingRecentTextRow = <T>(
   return [...previous.filter((item) => !isSame(item, row)), row].slice(-MAX_PENDING_ROWS);
 };
 
+/** 함께 정산하는 곡들의 mirror 대상을 합친다. 같은 곡은 새 대상이 우선한다. */
+export const mergePendingMirrorTargets = <T extends { targetSongId: string }>(
+  next: readonly T[] | undefined,
+  previous: readonly T[] | undefined,
+): T[] => {
+  const ids = new Set((next || []).map((target) => target.targetSongId));
+  return [...(next || []), ...(previous || []).filter((target) => !ids.has(target.targetSongId))].slice(0, MAX_PENDING_ROWS);
+};
+
 /** 병합 불가로 보류한 곡은 정본을 읽어도 그 행만 로컬 초안을 유지한다. 정본에서 삭제된 곡은 되살리지 않는다. */
 export const keepHeldRecentRows = <T extends RecentRecoverySong>(
   canonical: readonly T[],

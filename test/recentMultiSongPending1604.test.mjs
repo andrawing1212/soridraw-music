@@ -314,6 +314,15 @@ test('병합 예외 곡은 새 곡 저장 병합도 중단시키지 않는다', 
   assert.match(app, /heldDrafts\.get/);
 });
 
+test('하트를 정산 경계로 써도 대기 곡의 mirror 대상이 유지된다', () => {
+  const merged = pendingRows.mergePendingMirrorTargets(
+    [{ targetSongId: sid(2), at: 2 }], [{ targetSongId: sid(1), at: 1 }, { targetSongId: sid(2), at: 1 }]);
+  assert.deepEqual(merged.map((t) => [t.targetSongId, t.at]), [[sid(2), 2], [sid(1), 1]]);
+  const heart = between(app, '  const handleToggleCurrentStudioFavorite = async', "console.warn('Studio favorite toggle failed.'");
+  assert.equal((heart.match(/mirrorTargets: mergePendingMirrorTargets\(/g) || []).length, 4);
+  assert.doesNotMatch(heart, /mirrorTargets: buildRecentMirrorTargets\(\[nextCommittedSong\]/);
+});
+
 test('새 곡 저장 병합에 대기 편집을 덧씌우고 더 새로운 정본 텍스트는 보존한다', () => {
   const stable = (row) => row.soridrawSongId;
   const merged = [song(9), song(1), edit(edit(song(2), { title: '정본 최신' }), {})];

@@ -40,7 +40,7 @@ import {
 } from './services/musicNoteFavoriteCountBatch';
 import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
 import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, buildStudioHeartWritePayload, isKnownNewStudioHeartDocument, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
-import { addPendingRecentTextRow, applyPendingRecentTextRows, keepHeldRecentRows } from './lib/recentPendingTextRows';
+import { addPendingRecentTextRow, applyPendingRecentTextRows, keepHeldRecentRows, mergePendingMirrorTargets } from './lib/recentPendingTextRows';
 import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
@@ -17828,8 +17828,7 @@ ${normalizePromptForDisplay(result.prompt)}
     const previous = recentSongTextWritePendingRef.current;
     const carried = previous?.uid === uid && previous.mutationEpoch === mutationEpoch ? previous : null;
     const syncItems = addPendingRecentTextRow<any>(carried?.syncItems, syncItem, isSameRecentSongSyncItem);
-    const targetIds = new Set((mirrorTargets || []).map((target) => target.targetSongId));
-    mirrorTargets = [...(mirrorTargets || []), ...(carried?.mirrorTargets || []).filter((target) => !targetIds.has(target.targetSongId))].slice(0, 10);
+    mirrorTargets = mergePendingMirrorTargets(mirrorTargets, carried?.mirrorTargets);
     recentSongTextWritePendingRef.current = {
       uid,
       songs: nextSongs,
@@ -18954,7 +18953,7 @@ ${normalizePromptForDisplay(result.prompt)}
               ...pendingRecentTextWrite,
               uid: user.uid,
               songs: nextCommittedHistory,
-              mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
+              mirrorTargets: mergePendingMirrorTargets(buildRecentMirrorTargets([nextCommittedSong], 'upsert'), pendingRecentTextWrite?.mirrorTargets),
               syncItem: nextCommittedSong,
               syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),
             };
@@ -18968,7 +18967,7 @@ ${normalizePromptForDisplay(result.prompt)}
               uid: user.uid,
               songs: nextCommittedHistory,
               operation: 'pre-favorite-edit',
-              mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
+              mirrorTargets: mergePendingMirrorTargets(buildRecentMirrorTargets([nextCommittedSong], 'upsert'), pendingRecentTextWrite?.mirrorTargets),
               mutationEpoch: readRecentSongsMutationEpoch(user.uid),
               syncItem: nextCommittedSong,
               syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),
@@ -18988,7 +18987,7 @@ ${normalizePromptForDisplay(result.prompt)}
               uid: user.uid,
               songs: nextCommittedHistory,
               operation: 'pre-favorite-edit',
-              mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
+              mirrorTargets: mergePendingMirrorTargets(buildRecentMirrorTargets([nextCommittedSong], 'upsert'), pendingRecentTextWrite?.mirrorTargets),
               mutationEpoch: readRecentSongsMutationEpoch(user.uid),
               syncItem: nextCommittedSong,
               syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),
@@ -19008,7 +19007,7 @@ ${normalizePromptForDisplay(result.prompt)}
                 uid: user.uid,
                 songs: nextCommittedHistory,
                 operation: 'pre-favorite-edit',
-                mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
+                mirrorTargets: mergePendingMirrorTargets(buildRecentMirrorTargets([nextCommittedSong], 'upsert'), pendingRecentTextWrite?.mirrorTargets),
                 mutationEpoch: readRecentSongsMutationEpoch(user.uid),
                 syncItem: nextCommittedSong,
                 syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),

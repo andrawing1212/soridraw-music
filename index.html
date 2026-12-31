@@ -85,13 +85,21 @@
           var legacyColorKey = isPhone ? 'soridraw_phone_color_mode' : 'soridraw_large_screen_color_mode';
           var legacyColor = localStorage.getItem(legacyColorKey)
             || localStorage.getItem('soridraw_color_mode')
-            || localStorage.getItem('themeMode')
-            || 'dark';
+            || localStorage.getItem('themeMode');
+          // Same PC rule as services/themePreferences.ts (first-visit default only).
+          var isPc = !isPhone
+            && !/Android|iPad|Silk|Tablet|PlayBook|Kindle/i.test(ua)
+            && !(/Macintosh|Linux/i.test(ua) && nav.maxTouchPoints > 1)
+            && typeof matchMedia === 'function'
+            && matchMedia('(pointer: fine)').matches
+            && matchMedia('(hover: hover)').matches;
+          var nothingSaved = !localStorage.getItem('soridraw_app_theme') && !legacyColor;
           var requestedDisplay = storedDisplay === 'studio-black' || storedDisplay === 'light' || storedDisplay === 'dark'
             ? storedDisplay
             : requestedTheme === 'studio-black'
               ? 'studio-black'
-              : legacyColor === 'light' ? 'light' : 'dark';
+              : legacyColor === 'light' ? 'light'
+                : nothingSaved && isPc ? 'studio-black' : 'dark';
           // 631: actual phones never first-paint the split workspace. Use the
           // same robust physical-device rule as the React runtime so a stale Split
           // preference cannot expose the desktop dashboard under the Classic page.

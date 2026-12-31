@@ -36,6 +36,24 @@ export const isSoridrawPhoneDevice = (): boolean => {
   return false;
 };
 
+// PC = a non-phone desktop OS driven by a mouse/trackpad. Used only to pick the
+// first-visit default; the phone rule above and the responsive routes are
+// untouched. Window width is deliberately ignored, so a narrow PC window is
+// still a PC. Keep in sync with the first-paint bootstrap in index.html.
+const isSoridrawPcDevice = (): boolean => {
+  if (typeof navigator === 'undefined' || isSoridrawPhoneDevice()) return false;
+
+  const ua = navigator.userAgent || '';
+  if (/Android|iPad|Silk|Tablet|PlayBook|Kindle/i.test(ua)) return false;
+  // iPadOS and Android "desktop site" mode pose as Macintosh / Linux desktops.
+  if (/Macintosh|Linux/i.test(ua) && navigator.maxTouchPoints > 1) return false;
+
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: fine)').matches
+    && window.matchMedia('(hover: hover)').matches;
+};
+
 export const readSoridrawTheme = (): SoridrawTheme => {
   try {
     return normalizeSoridrawTheme(localStorage.getItem(THEME_STORAGE_KEY));
@@ -60,8 +78,18 @@ const readStoredDisplayMode = (isPhone: boolean): SoridrawDisplayMode => {
       return normalizeDisplayModeForDevice(stored, isPhone);
     }
 
-    const legacyThemeMode: SoridrawDisplayMode = readSoridrawTheme() === 'studio-black' ? 'studio-black' : 'dark';
-    return normalizeDisplayModeForDevice(legacyThemeMode, isPhone);
+    const storedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    if (storedTheme === 'studio-black') return normalizeDisplayModeForDevice('studio-black', isPhone);
+
+    // Same legacy color chain as the index.html bootstrap.
+    const legacyColor = localStorage.getItem(isPhone ? 'soridraw_phone_color_mode' : 'soridraw_large_screen_color_mode')
+      || localStorage.getItem('soridraw_color_mode')
+      || localStorage.getItem('themeMode');
+    if (legacyColor === 'light') return 'light';
+
+    // Only a PC with nothing saved starts in split mode. Any saved value, even
+    // an automatically written dark, is left as it is.
+    return !storedTheme && !legacyColor && isSoridrawPcDevice() ? 'studio-black' : 'dark';
   } catch {
     const fallbackMode: SoridrawDisplayMode = readSoridrawTheme() === 'studio-black' ? 'studio-black' : 'dark';
     return normalizeDisplayModeForDevice(fallbackMode, isPhone);

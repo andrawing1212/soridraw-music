@@ -322,3 +322,57 @@ test('a title repair does not replace a higher title revision published meanwhil
   ));
   assert.equal(server.items.get('a').title, 'newest title');
 });
+
+// Another device changes the row while an unconfirmed list row for it is still queued here.
+const queuedListThenRepair = async (change) => {
+  const server = fakeCatalogServer([row('a', { title: 'old title', color: 'red' })]);
+  const device = repairClient(server, new Map([['a', row('a', { title: 'new title', titleRevision: 2 })]]));
+  await device.load();
+  // A plain list write: queued, not confirmed, not sent yet.
+  device.stage([row('a', { title: 'old title', color: 'red' })]);
+  const other = createClient(server);
+  await other.load();
+  change(other);
+  await other.flush();
+  await device.repair([row('a', { title: 'new title' })]);
+  await device.flush();
+  await device.flush();
+  return server;
+};
+
+test('a queued list row does not become a trusted full row because of a repair', async () => {
+  const server = await queuedListThenRepair((other) => other.stage(
+    [row('a', { title: 'old title', color: 'blue', updatedAtMs: 50 })], { confirmedChangedIds: ['a'] },
+  ));
+  assert.equal(server.items.get('a').title, 'new title');
+  assert.equal(server.items.get('a').color, 'blue');
+});
+
+test('a queued list row does not add back a row removed meanwhile', async () => {
+  const server = await queuedListThenRepair((other) => other.stage([], { deletedIds: ['a'] }));
+  assert.equal(server.items.has('a'), false);
+});
+
+test('a colour saved while a title repair is still queued is published with it', async () => {
+  const server = fakeCatalogServer([row('a', { title: 'old title', color: 'red' })]);
+  const device = repairClient(server, new Map([['a', row('a', { title: 'new title', titleRevision: 2 })]]));
+  await device.load();
+  await device.repair([row('a', { title: 'new title' })]);
+  const source = read('src/services/userDomainSyncService.ts');
+  const start = source.indexOf('const stageCommittedMusicNoteColor = (');
+  const end = source.indexOf('// A canonical save/restore has ONE', start);
+  const stageColor = vm.runInNewContext(`${ts.transpileModule(source.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText}\nstageCommittedMusicNoteColor`, {
+    auth: { currentUser: { uid: UID } },
+    projectCatalogItemForSync: device.engine.projectCatalogItemForSync,
+    scheduleCatalogSnapshotPublishIfDirty: device.engine.scheduleCatalogSnapshotPublishIfDirty,
+  });
+  stageColor({
+    domain: 'musicNote', operation: 'update', colorCatalogChanged: true, uid: UID, documentIds: ['a'],
+    syncItem: row('a', { title: 'old title', color: 'blue', updatedAtMs: 20 }),
+  });
+  await device.flush();
+  assert.equal(server.items.get('a').color, 'blue');
+  assert.equal(server.items.get('a').title, 'new title');
+});

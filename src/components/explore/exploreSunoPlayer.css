@@ -122,6 +122,19 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
    using its native hidden attribute. No resize/position trick or playback command. */
 .explore-suno .suno-frame[hidden] { display:none; }
 .suno-handle { touch-action:none; user-select:none; cursor:ns-resize; }
+/* Touch drag-down to collapse: vertical gestures on the open toolbar reach the
+   player, horizontal ones stay native. */
+.explore-suno .suno-toolbar[data-mini="false"]:has(> .suno-handle) { touch-action:pan-x pinch-zoom; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+/* A small grab strip just above the open player, outside the official frame.
+   Only where the primary pointer is touch; never on the PC rail, and not while
+   a detail modal sits right on the player. */
+.suno-grab { display:none; }
+@media (pointer:coarse) {
+  body:not(:has(.soridraw-detail-modal-frame)) .suno-dock:not([data-suno-rail]) .suno-grab {
+    display:block; position:absolute; bottom:100%; left:50%; translate:-50% 0;
+    width:112px; height:16px; touch-action:pan-x pinch-zoom;
+  }
+}
 .explore-suno:has(> .suno-toolbar[data-mini="true"]) {
   grid-template-columns:minmax(0,1fr) auto;
   grid-template-rows:50px;

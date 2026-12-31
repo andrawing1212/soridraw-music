@@ -1,7 +1,7 @@
 import { mayRetainHiddenPlayback } from './sunoFeatureGates';
 import { dragMini, fitsIntegratedToolbar } from './sunoLayout';
 import { Link, useLocation } from 'react-router-dom';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type TouchEvent } from 'react';
 import { useFeatureAccess } from '../../hooks/useFeatureAccess';
 import { playbackTarget } from '../../lib/exploreSunoPlayback';
 import { resolveSunoShare } from '../../services/sunoShareResolveService';
@@ -65,6 +65,8 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   const requestedMini = mini ?? localMini;
   const setCollapsed = setMini ?? setLocalMini;
   const origin = useRef<{id:number;x:number;y:number} | null>(null);
+  // Set when a press became a drag: the click it may still produce is dropped.
+  const swallowClick = useRef(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   const known = playbackTarget(request.selected, request.primary);
@@ -145,6 +147,43 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     setMoreOpen(false);
     setCollapsed(next);
   };
+  // A tap is left to the button's own click, so the layout cannot change before
+  // that click is delivered and hand it to the page behind. Drags act on release:
+  // the mouse only on the handle, touch and pen also on the rest of the app-owned
+  // toolbar (implicit capture) and the grab strip. Nothing covers the frame.
+  const gesture = {
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      swallowClick.current = false;
+      origin.current = null;
+      const from = e.target as Element;
+      const handle = from.closest<HTMLButtonElement>('.suno-handle');
+      if (!canCollapse || from.closest('.suno-more-menu')) return;
+      if (!handle && (collapsed || e.pointerType === 'mouse')) return;
+      if (e.pointerType === 'mouse') handle!.setPointerCapture(e.pointerId);
+      origin.current = {id:e.pointerId,x:e.clientX,y:e.clientY};
+    },
+    onPointerUp: (e: PointerEvent<HTMLDivElement>) => {
+      const start = origin.current;
+      if (!start || start.id !== e.pointerId) return;
+      origin.current = null;
+      const dx = e.clientX-start.x, dy = e.clientY-start.y;
+      if (Math.hypot(dx,dy) < 8) return;
+      swallowClick.current = true;
+      const next = dragMini(collapsed,dx,dy);
+      if (next !== collapsed) changeMini(next);
+    },
+    onPointerCancel: () => { origin.current = null; },
+    onLostPointerCapture: () => { origin.current = null; },
+    onTouchEnd: (e: TouchEvent) => { if (swallowClick.current) e.preventDefault(); },
+    // detail 0 is a keyboard or scripted click, never the end of a drag.
+    onClickCapture: (e: MouseEvent) => {
+      if (!swallowClick.current || e.detail === 0) return;
+      swallowClick.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  };
   if (legacy) return <>
     <div className="suno-legacy-actions">
       {badge}
@@ -172,34 +211,21 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
         <strong><span>{request.title}</span></strong>
       </button>}
       {!collapsed && (framed || resolving) && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
-      <div ref={toolbar} className="suno-toolbar" data-mini={collapsed} data-requires-rail={!collapsed} onKeyDown={e=>{
+      {!collapsed && canCollapse && <div className="suno-grab" aria-hidden="true" {...gesture}/>}
+      <div ref={toolbar} className="suno-toolbar" data-mini={collapsed} data-requires-rail={!collapsed} {...gesture} onKeyDown={e=>{
         if (moreOpen && e.key==='Escape') {
           e.stopPropagation(); e.preventDefault(); setMoreOpen(false); moreButton.current?.focus();
         }
       }}>
         <div className="suno-badge">{badge}</div>
-        {!collapsed && request.author?.uid && <Link className="suno-author" to={'/explore?profile='+encodeURIComponent(request.author.uid)}
+        {!collapsed && request.author?.uid && <Link className="suno-author" draggable={false} to={'/explore?profile='+encodeURIComponent(request.author.uid)}
           aria-label={request.author.name+' 마이뮤즈'} title={request.author.name}>
           {request.author.avatarUrl && <img src={request.author.avatarUrl} referrerPolicy="no-referrer" alt=""/>}
           <span>{request.author.name}</span>
         </Link>}
         {canCollapse && <button type="button" className="suno-handle" aria-expanded={!collapsed}
           aria-label={collapsed ? '플레이어 펼치기' : '플레이어 접기'}
-          onPointerDown={e => {
-            if (!e.isPrimary || e.button !== 0) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            origin.current={id:e.pointerId,x:e.clientX,y:e.clientY};
-          }}
-          onPointerCancel={()=>{origin.current=null;}}
-          onLostPointerCapture={()=>{origin.current=null;}}
-          onPointerUp={e => {
-            const start=origin.current;
-            if (!start || start.id!==e.pointerId) return;
-            origin.current=null;
-            const dx=e.clientX-start.x,dy=e.clientY-start.y;
-            changeMini(Math.hypot(dx,dy)<8 ? !collapsed : dragMini(collapsed,dx,dy));
-          }}
-          onClick={e => { if (e.detail===0) changeMini(!collapsed); }}>
+          onClick={() => changeMini(!collapsed)}>
           <span aria-hidden="true" className="suno-chevron"/>
         </button>}
         {target && <div className="suno-more">

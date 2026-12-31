@@ -76,3 +76,12 @@ test('closed rail never collapses on its own; only an explicit granted collapse 
   assert.match(html,/aria-label="닫기"/);
  }
 });
+
+// 드래그 접기 영역: 접을 수 있고 펼쳐진 하단 플레이어에만 있고, 터치 화면·비레일에서만 보인다.
+test('grab strip exists only for a granted open player and is touch only', async () => {
+ const render=props=>renderToStaticMarkup(createElement(SunoEmbedPlayer,{request,close(){},...props}));
+ assert.match(render({canRetainMini:true}),/class="suno-grab" aria-hidden="true"/);
+ for(const props of [{canRetainMini:true,mini:true},{canRetainMini:false},{legacy:true}]) assert(!render(props).includes('suno-grab'));
+ const css=(await import('node:fs')).readFileSync('src/components/explore/exploreSunoPlayer.css','utf8').replace(/\r\n/g,'\n');
+ assert.match(css,/\.suno-grab \{ display:none; \}\n@media \(pointer:coarse\) \{\n  body:not\(:has\(\.soridraw-detail-modal-frame\)\) \.suno-dock:not\(\[data-suno-rail\]\) \.suno-grab \{/);
+});

@@ -26,6 +26,7 @@ import { syncAccountNicknameFromPublicSave } from '../services/exploreAccountNic
 import { buildExploreDefaultOwnProfile, isExploreProfileNotFoundError } from '../services/exploreDefaultOwnProfile';
 import { auth, db } from '../firebase';
 import { GENRES, GENRE_HIERARCHY } from '../constants';
+import { getExploreGenreAliases337 } from '../services/exploreGenreSearch';
 import { doc, getDoc, updateDoc } from '../lib/firestoreMeasured';
 import { favoritesStore } from '../hooks/useFavoritesStore';
 import { useFolderStripMouseScroll } from '../lib/folderStripMouseScroll';
@@ -527,69 +528,7 @@ const safeText = (value: unknown, fallback = '') => {
 };
 
 // SORIDRAW_EXPLORE_KOREAN_GENRE_SEARCH_337_20261004
-// The visible query stays exactly as the user typed it. Korean genre labels are
-// translated only into extra R2 genre lookup hints, so one search request can
-// match the same English genre labels stored on public tracks without creating
-// extra D1 requests.
-const normalizeExploreSearchLabel337 = (value: unknown) => String(value ?? '')
-  .normalize('NFKC')
-  .toLowerCase()
-  .replace(/[\s_-]+/g, ' ')
-  .trim();
-
-const getExploreGenreAliases337 = (query: string) => {
-  const normalized = normalizeExploreSearchLabel337(query);
-  if (!normalized) return [] as string[];
-
-  const aliases: string[] = [];
-  const seen = new Set<string>();
-  const push = (value: unknown) => {
-    const text = safeText(value);
-    const key = normalizeExploreSearchLabel337(text);
-    if (!text || !key || seen.has(key)) return;
-    seen.add(key);
-    aliases.push(text);
-  };
-
-  const broadAliases: Array<[RegExp, string[]]> = [
-    [/발라드/, ['Ballad']],
-    [/(?:시티\s*팝|시티팝)/, ['City Pop']],
-    [/힙합/, ['Hip-hop']],
-    [/(?:알앤비|r&b|rnb)/i, ['R&B']],
-    [/재즈/, ['Jazz']],
-    [/트로트/, ['Trot']],
-    [/(?:록|락)/, ['Rock']],
-    [/메탈/, ['Metal']],
-    [/하우스/, ['House']],
-    [/테크노/, ['Techno']],
-    [/트랜스/, ['Trance']],
-    [/(?:앰비언트|엠비언트)/, ['Ambient']],
-    [/로파이/, ['Lo-fi']],
-    [/포크/, ['Folk']],
-    [/컨트리/, ['Country']],
-    [/소울/, ['Soul']],
-    [/펑크/, ['Funk', 'Punk']],
-    [/클래식/, ['Classical']],
-  ];
-  broadAliases.forEach(([pattern, values]) => {
-    if (pattern.test(normalized)) values.forEach(push);
-  });
-
-  GENRES.forEach((genre) => {
-    const ko = normalizeExploreSearchLabel337(genre.labelKo);
-    const en = normalizeExploreSearchLabel337(genre.label);
-    if (!ko && !en) return;
-    if (
-      ko === normalized
-      || en === normalized
-      || (normalized.length >= 2 && ko.includes(normalized))
-      || (ko.length >= 2 && normalized.includes(ko))
-    ) {
-      push(genre.label);
-    }
-  });
-  return aliases.slice(0, 8);
-};
+// 장르 검색어 → genre 인자 변환은 services/exploreGenreSearch 에 있다. 보이는 검색어는 그대로 둔다.
 
 const safeExternalSocialHref244 = (value: unknown) => {
   const raw = String(value ?? '').trim();
@@ -6898,7 +6837,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                 ref={searchInputRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="곡 또는 크리에이터 검색"
+                placeholder="곡·크리에이터·장르 검색"
                 aria-label="Explore 검색"
               />
               <button type="button" onClick={closeSearch} aria-label="검색 닫기"><X aria-hidden="true" /></button>

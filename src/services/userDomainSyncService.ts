@@ -1228,7 +1228,7 @@ const stageCommittedMusicNoteColor = (context: Readonly<V1MutationBoundaryContex
   const source = context.syncItem as Record<string, unknown> | undefined;
   if (!source || source.uid !== context.uid || String(source.firestoreId || source.id) !== id) return;
   const item = projectCatalogItemForSync('musicNote', source);
-  if (item) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [item]);
+  if (item) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [item], { committedRowIds: [id] });
 };
 
 // A canonical save/restore has ONE exact changed document; a committed Trash

@@ -64,6 +64,7 @@ test('Music Note sync fences stale responses for manual and background reads', a
     markCatalogRuntimeDiagnostic() {},
     isValidSnapshot: () => true,
     applyMusicNoteMediaOverlaysToSnapshot: (_uid, snapshot) => snapshot,
+    releaseRevivedMusicNoteRemovals: async () => {},
     writeCatalogSnapshotToLocalCache: () => assert.fail('manual check must not replace the durable Catalog'),
     fetch: async (url, init) => {
       calls.push({ url, init });

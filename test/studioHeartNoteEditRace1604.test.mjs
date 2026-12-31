@@ -110,6 +110,7 @@ const createClient = ({ serverDoc = null, baselineSaved = false, desiredSaved = 
     rememberFavoriteDeletedTombstones() {},
     forgetFavoriteDeletedTombstones() {},
     rememberMusicNoteMediaPreview() {},
+    noteMusicNoteRemoval() {},
     rememberRecentHeartAuthority() {},
     patchFavoriteCacheImmediately() {},
     writeFavoritesCache() {},

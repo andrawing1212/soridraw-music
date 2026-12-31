@@ -48,7 +48,14 @@ type CatalogPublishOptions = {
   confirmedFolderStamps?: string[];
   // The proven-too-high title revision that same committed row replaces.
   confirmedInflatedTitleRevision?: number;
+  // #1604: titles proven by a server read. `insert` also adds a row the Catalog lacks.
+  repairs?: CatalogTitleRepair[];
+  // Rows a write committed without confirming them (colour).
+  committedRowIds?: string[];
 };
+
+// Never part of the staged rows: applied on top of whatever row is being sent.
+type CatalogTitleRepair = { insert: boolean; row: any };
 
 type CatalogDelta = {
   schemaVersion: 4;
@@ -179,6 +186,8 @@ type CatalogPendingPublish519 = {
   confirmedFolders?: string[];
   // `${proven inflated title revision}:${id}`
   confirmedInflated?: string[];
+  repairs?: CatalogTitleRepair[];
+  committedRowIds?: string[];
 };
 const catalogPendingPublishes = new Map<string, CatalogPendingPublish519>();
 // app519: Keep only compact Catalog summaries/tombstones so a committed
@@ -195,7 +204,7 @@ const persistCatalogPending519 = (pending: CatalogPendingPublish519): boolean =>
       // A whole-list stage can exceed the cap. Keep at least the exact committed
       // rows and deletions durable; the rest is re-staged by a later list write.
       const confirmed = new Set(pending.confirmedChangedIds || []);
-      if (confirmed.size === 0 && !(pending.options.deletedIds || []).length) return false;
+      if (confirmed.size === 0 && !(pending.options.deletedIds || []).length && !pending.repairs?.length) return false;
       payload = JSON.stringify({ ...pending, sourceItems: pending.sourceItems.filter((item) => confirmed.has(String(item.id))) });
       if (utf8Size(payload) > CATALOG_PENDING_MAX_BYTES_519) return false;
     }
@@ -235,6 +244,10 @@ const restoreCatalogPending519 = (kind: SoridrawCatalogKind, uid: string): Catal
         .filter((entry: unknown) => typeof entry === 'string'),
       confirmedInflated: (Array.isArray(stored.confirmedInflated) ? stored.confirmedInflated : [])
         .filter((entry: unknown) => typeof entry === 'string'),
+      repairs: (Array.isArray(stored.repairs) ? stored.repairs.slice(0, CATALOG_DELTA_MAX_CHANGES) : [])
+        .flatMap((repair: any) => normalizeCatalogItems(kind, [repair?.row]).map((row) => ({ insert: repair.insert === true, row }))),
+      committedRowIds: (Array.isArray(stored.committedRowIds) ? stored.committedRowIds : [])
+        .filter((id: unknown) => typeof id === 'string'),
     };
     catalogPendingPublishes.set(key, pending);
     // A committed mutation survives tab close; normal visits without pending
@@ -758,6 +771,26 @@ const applyCatalogSyncResponse = (
   return isValidSnapshot(kind, next) && next.itemCount === payload.itemCount ? next : null;
 };
 
+// The app owns the device's removal marks and the canonical read.
+let musicNoteRemovalRecheck: ((uid: string, catalogRows: any[]) => Promise<string[]>) | null = null;
+export const registerMusicNoteRemovalRecheck = (recheck: typeof musicNoteRemovalRecheck): void => {
+  musicNoteRemovalRecheck = recheck;
+};
+
+// A released mark must also leave the unpublished deletions, or the retry after
+// this read would still delete the re-saved row.
+const releaseRevivedMusicNoteRemovals = async (uid: string, catalogRows: any[]): Promise<void> => {
+  const revived = new Set(await musicNoteRemovalRecheck?.(uid, catalogRows));
+  if (revived.size === 0) return;
+  const pending = restoreCatalogPending519('musicNote', uid);
+  const deletedIds = pending?.options.deletedIds || [];
+  if (!pending || !deletedIds.some((id) => revived.has(String(id)))) return;
+  pending.options = { ...pending.options, deletedIds: deletedIds.filter((id) => !revived.has(String(id))) };
+  if (!persistCatalogPending519(pending) && typeof localStorage !== 'undefined') {
+    try { localStorage.removeItem(pendingStorageKey519('musicNote', uid)); } catch {}
+  }
+};
+
 // A locally high revision is not evidence that this browser has the other
 // browsers' Music Note membership (folder moves keep updatedAtMs, and the
 // profile hint may not carry syncVersions.musicNote). PREVIEW validates R2 once
@@ -874,10 +907,13 @@ const readRemoteCatalogSnapshot = async (
         throw new Error('CATALOG_PAYLOAD_INVALID');
       }
       markCatalogRuntimeDiagnostic(kind, { stage: 'SNAPSHOT', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(resolved.itemCount || 0), revision: Number(resolved.revision || 0), errorCode: '' });
+      if (kind === 'musicNote') await releaseRevivedMusicNoteRemovals(uid, resolved.items);
       if (auth.currentUser?.uid !== uid) return null;
       const key = catalogKey(kind, uid);
       const current = catalogMemory.get(key) ?? localSnapshot;
-      const requiredRevision = Math.max(minimumRevision, readKnownRemoteCatalogRevision(kind, uid));
+      // #1604: verification only asks whether this device is behind the Catalog. A
+      // profile token ahead of the Catalog must not discard the server's newer rows.
+      const requiredRevision = verifyOnly ? 0 : Math.max(minimumRevision, readKnownRemoteCatalogRevision(kind, uid));
       // A profile signal or local settlement may have advanced while the GET was in flight.
       if (resolved.revision < Math.max(requiredRevision, current?.revision ?? 0)) {
         // Verification proved the local Catalog is not behind R2: keep it as is.
@@ -897,8 +933,11 @@ const readRemoteCatalogSnapshot = async (
       await writeCatalogSnapshotToLocalCache(kind, uid, visibleResolved);
       if (auth.currentUser?.uid !== uid) return null;
       const latest = catalogMemory.get(key) ?? visibleResolved;
-      if (latest.revision < readKnownRemoteCatalogRevision(kind, uid)) return null;
-      catalogRemoteValidatedSessionKeys.add(key);
+      const behindProfile = latest.revision < readKnownRemoteCatalogRevision(kind, uid);
+      if (behindProfile && !verifyOnly) return null;
+      // Still behind the token: stay unverified, so the next read verifies again
+      // instead of demanding that revision (which would rebuild the Catalog).
+      if (!behindProfile) catalogRemoteValidatedSessionKeys.add(key);
       if (kind === 'musicNote') markMusicNoteCatalogSessionVerified(key, latest.revision);
       markCatalogRuntimeDiagnostic(kind, { stage: 'ACCEPTED', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(latest.itemCount || 0), revision: Number(latest.revision || 0), errorCode: '' });
       return latest;
@@ -1042,6 +1081,19 @@ const resolveMusicNoteCatalogRow = (
   return next;
 };
 
+// A server read proves the title, not the rest of any copy of the row.
+const applyCanonicalTitle = (current: any, repaired: any): any => {
+  if (Number(current.titleRevision || 0) > Number(repaired.titleRevision || 0)) return current;
+  const next = { ...current };
+  for (const key of [MUSIC_NOTE_TITLE_REVISION_FIELD, ...MUSIC_NOTE_TITLE_REVISION_KEYS]) {
+    if (key === 'displayGenre') continue;
+    if (key in repaired) next[key] = repaired[key];
+    else delete next[key];
+  }
+  next.updatedAtMs = Math.max(Number(current.updatedAtMs || 0), Number(repaired.updatedAtMs || 0));
+  return next;
+};
+
 const buildCatalogDelta = (
   kind: SoridrawCatalogKind,
   previous: SoridrawCatalogSnapshot,
@@ -1051,6 +1103,8 @@ const buildCatalogDelta = (
   confirmedChangedIds: string[] = [],
   confirmedFolders: string[] = [],
   confirmedInflated: string[] = [],
+  repairs: CatalogTitleRepair[] = [],
+  committedRowIds: string[] = [],
 ): { delta: CatalogDelta; nextSnapshot: SoridrawCatalogSnapshot } | null => {
   const projectedItems = normalizeCatalogItems(kind, sourceItems);
   if (projectedItems.length > CATALOG_MAX_ITEMS) return null;
@@ -1058,12 +1112,17 @@ const buildCatalogDelta = (
   const previousById = new Map(previous.items.map((item) => [String(item.id), item]));
   const nextById = new Map(previous.items.map((item) => [String(item.id), item]));
   const upserts: any[] = [];
+  const repairedIds = new Set(repairs.map((repair) => String(repair.row.id)));
+  const committed = new Set(committedRowIds);
 
   // A UI/cache list is never deletion authority. It may be partial. Only explicit
   // mutation tombstones may remove rows from the full server-proven catalog.
   for (const projected of projectedItems) {
     const id = String(projected.id);
     const prior = previousById.get(id);
+    // While a title repair waits, only a written row may replace this Catalog row:
+    // a plain list copy would undo other devices' changes or restore a removal.
+    if (repairedIds.has(id) && !confirmed.has(id) && !committed.has(id)) continue;
     const item = kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id), committedFolderStamps(confirmedFolders, id), [], confirmedInflated) : projected;
     // A successful exact-item canonical mutation must not vanish because
     // local IndexedDB already had the same row while shared R2 missed it.
@@ -1071,6 +1130,19 @@ const buildCatalogDelta = (
       upserts.push(item);
       nextById.set(id, item);
     }
+  }
+
+  for (const { insert, row } of repairs) {
+    const id = String(row.id);
+    const current = nextById.get(id);
+    // A listed row that is gone was removed by another device.
+    if (!current && !insert) continue;
+    const item = current ? applyCanonicalTitle(current, row) : row;
+    if (current && stableItemHash(current) === stableItemHash(item)) continue;
+    const staged = upserts.findIndex((upsert) => String(upsert.id) === id);
+    if (staged >= 0) upserts[staged] = item;
+    else upserts.push(item);
+    nextById.set(id, item);
   }
 
   const deletedIds = Array.from(new Set(
@@ -1188,6 +1260,8 @@ const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => 
     pending.confirmedChangedIds || [],
     pending.confirmedFolders || [],
     pending.confirmedInflated || [],
+    pending.repairs || [],
+    pending.committedRowIds || [],
   );
   if (!built) {
     console.warn(`[userDataEngine] ${kind} catalog delta deferred: change set is not safely representable.`);
@@ -1286,7 +1360,7 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   options: CatalogPublishOptions = {},
 ): void => {
   if (!uid || !Array.isArray(sourceItems) || !isPreviewCatalogEnabled()) return;
-  const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind);
+  const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind) || (options.repairs?.length ? 1 : 0);
   if (dirtyRevision <= 0) return;
   const key = catalogKey(kind, uid);
   const previous = restoreCatalogPending519(kind, uid);
@@ -1322,12 +1396,27 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     for (const stamp of written) folders.add(`${stamp}:${id}`);
     deleted.delete(id);
   }
+  const repairs = new Map((previous?.repairs || []).map((repair) => [String(repair.row.id), repair]));
+  // A write of the same row that is newer than the server read replaces the repair.
+  for (const item of normalizedIncoming) {
+    const id = String(item.id);
+    const repair = repairs.get(id);
+    if (repair && incomingConfirmed.has(id) && Number(item.updatedAtMs || 0) > Number(repair.row.updatedAtMs || 0)) repairs.delete(id);
+  }
+  for (const { insert, row } of options.repairs || []) {
+    for (const item of normalizeCatalogItems(kind, [row])) {
+      repairs.set(String(item.id), { insert, row: item });
+      stagedConfirmed = true;
+    }
+  }
+  const committedRows = new Set([...(previous?.committedRowIds || []), ...(options.committedRowIds || [])]);
   for (const id of options.deletedIds || []) {
     const safeId = String(id || '').trim();
     if (!safeId) continue;
     deleted.add(safeId);
     byId.delete(safeId);
     confirmed.delete(safeId);
+    repairs.delete(safeId);
   }
   const pending: CatalogPendingPublish519 = {
     kind,
@@ -1338,6 +1427,8 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     confirmedChangedIds: [...confirmed].filter((id) => byId.has(id)),
     confirmedFolders: [...folders].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
     confirmedInflated: [...inflated].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
+    repairs: [...repairs.values()],
+    committedRowIds: [...committedRows].filter((id) => byId.has(id)),
   };
   catalogPendingPublishes.set(key, pending);
   if (!persistCatalogPending519(pending)) {
@@ -1348,6 +1439,27 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   if (stagedConfirmed) {
     catalogPublishRetryCount521.delete(key);
     scheduleCommittedMusicNoteCatalogFlush521(key);
+  }
+};
+
+// #1604: publish exact rows a server read proved; same queue as a committed save.
+export const publishCanonicalMusicNoteCatalogRows = (uid: string, rows: any[], listedIds: string[] = []): void => {
+  scheduleCatalogSnapshotPublishIfDirty('musicNote', uid, [], {
+    repairs: rows.map((row) => ({ insert: !listedIds.includes(String(row?.firestoreId || row?.id || '').trim()), row })),
+  });
+};
+
+// #1604: a removal outranks an upsert of the same row that was not sent yet.
+export const cancelPendingMusicNoteCatalogUpserts = (uid: string, ids: string[]): void => {
+  const pending = restoreCatalogPending519('musicNote', uid);
+  const removed = new Set(ids);
+  if (!pending || !(pending.sourceItems.some((item) => removed.has(String(item.id)))
+    || pending.repairs?.some((repair) => removed.has(String(repair.row.id))))) return;
+  pending.repairs = pending.repairs?.filter((repair) => !removed.has(String(repair.row.id)));
+  pending.sourceItems = pending.sourceItems.filter((item) => !removed.has(String(item.id)));
+  pending.confirmedChangedIds = pending.confirmedChangedIds?.filter((id) => !removed.has(id));
+  if (!persistCatalogPending519(pending) && typeof localStorage !== 'undefined') {
+    try { localStorage.removeItem(pendingStorageKey519('musicNote', uid)); } catch {}
   }
 };
 

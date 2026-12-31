@@ -135,6 +135,7 @@ import { resolveNextSongApplyRoute, stageNextSongKeywords } from '../lib/nextSon
 import { stageNextSongOriginalProbeSelection } from '../lib/nextSongOriginalProbe';
 import { resolveMusicNoteNextSongRecipe, mergeMusicNoteNextSongClickRecipe455, resolveStoredAuthoredLyricDraft, recoverLinkedSunoOriginalDirectInputs } from '../lib/musicNoteNextSongRecipe';
 import { rememberMusicNoteMediaPreview } from '../lib/userDataEngine';
+import { repairMusicNoteCatalogRows } from '../lib/musicNoteCatalogRepairClient';
 import {
   acknowledgeMusicNoteDraftSettlement,
   beginMusicNoteDraftPublication,
@@ -9040,6 +9041,21 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       // A catalog row can predate its detailed Suno metadata. Reuse the detail we just
       // loaded rather than fetching every list item or waiting for another server read.
       if (sourceId) syncFavoriteSunoCardMedia(sourceId, nextSong);
+      // #1604: the detail disagrees with the shared list row. Confirm that one
+      // document on the server, then fix only this row for every device.
+      if (sourceId && user?.uid && !isMusicNoteSharedView && !isSharedMusicNoteItem(nextSong)) {
+        const ownerUid = user.uid;
+        void repairMusicNoteCatalogRows(ownerUid, [{ ...nextSong, id: sourceId, firestoreId: sourceId }]).then(([row]) => {
+          if (!row || auth.currentUser?.uid !== ownerUid) return;
+          favoritesStore.setFavorites(favoritesStore.getFavorites()
+            .map((item) => favoritesStore.getMusicNoteTitleSource(item))
+            .map((item) => getFavoriteDocumentId(item) !== sourceId ? item : {
+              ...item,
+              ...Object.fromEntries(['title', 'koreanTitle', 'englishTitle', 'titleRevision']
+                .filter((key) => key in row).map((key) => [key, row[key]])),
+            }));
+        }).catch((error) => console.warn('Music Note list repair deferred:', error));
+      }
     } catch (error) {
       if (isCurrentRequest()) {
         console.warn("Music Note detail could not open:", error);

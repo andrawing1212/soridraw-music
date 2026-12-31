@@ -1215,6 +1215,7 @@ export const stageCommittedMusicNoteMembershipDelta = (
   if (exactItems.length) {
     scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, exactItems, {
       confirmedChangedIds: exactItems.map(item => String(item.id || '')),
+      confirmedFolderStamps: context.folderStampsWritten,
     });
   }
 };

@@ -3862,6 +3862,7 @@ export default function FavoritesPage({
         documentIds: chunk,
         affectedCount: chunk.length,
         syncItems,
+        folderStampsWritten: Object.keys(updates).filter(key => key.endsWith('FolderUpdatedAt')),
       }, batch.commit());
     }
   };
@@ -3897,6 +3898,7 @@ export default function FavoritesPage({
       await runV1MutationBoundary({
         domain: 'musicNote', operation, uid: user?.uid || '',
         documentIds: chunk.map(({ id }) => id), affectedCount: chunk.length, syncItems,
+        folderStampsWritten: Object.keys(chunk[0].updates).filter(key => key.endsWith('FolderUpdatedAt')),
       }, batch.commit());
     }
   };

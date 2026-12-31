@@ -44,6 +44,8 @@ type CatalogPublishOptions = {
   deletedIds?: string[];
   // PREVIEW app521: ids of rows a successful Firestore mutation actually changed.
   confirmedChangedIds?: string[];
+  // Folder stamp fields that same mutation wrote on those rows.
+  confirmedFolderStamps?: string[];
 };
 
 type CatalogDelta = {
@@ -171,6 +173,8 @@ type CatalogPendingPublish519 = {
   // Only exact committed rows may replay an upsert even when this browser's
   // local Catalog already matches while the shared R2 Catalog missed it.
   confirmedChangedIds?: string[];
+  // `${folder stamp field}:${id}` for folders a commit actually wrote.
+  confirmedFolders?: string[];
 };
 const catalogPendingPublishes = new Map<string, CatalogPendingPublish519>();
 // app519: Keep only compact Catalog summaries/tombstones so a committed
@@ -223,6 +227,8 @@ const restoreCatalogPending519 = (kind: SoridrawCatalogKind, uid: string): Catal
       options: { deletedIds: [...deletedIds] },
       dirtyRevision: stored.dirtyRevision,
       confirmedChangedIds: confirmedChangedIds as string[],
+      confirmedFolders: (Array.isArray(stored.confirmedFolders) ? stored.confirmedFolders : [])
+        .filter((entry: unknown) => typeof entry === 'string'),
     };
     catalogPendingPublishes.set(key, pending);
     // A committed mutation survives tab close; normal visits without pending
@@ -974,15 +980,27 @@ export const readCatalogSnapshotCacheFirst = async (
 
 const stableItemHash = (item: any): string => JSON.stringify(item);
 
+// Each group is every field one folder save writes; they only move together.
 const MUSIC_NOTE_FOLDER_STAMP_GROUPS = [
-  ['noteFolderUpdatedAt', 'noteFolderId'],
-  ['sharedNoteFolderUpdatedAt', 'sharedNoteFolderId'],
+  ['noteFolderUpdatedAt', 'noteFolderId', 'noteFolderIds', 'musicNoteFolderIds', 'noteFolderTitle'],
+  ['sharedNoteFolderUpdatedAt', 'sharedNoteFolderId', 'sharedNoteFolderTitle'],
 ] as const;
+
+const committedFolderStamps = (entries: string[] | undefined, id: string): string[] => (
+  MUSIC_NOTE_FOLDER_STAMP_GROUPS.map(([stamp]) => stamp).filter((stamp) => entries?.includes(`${stamp}:${id}`))
+);
 
 // A list row is only as new as the device that holds it. It must not roll back a
 // Catalog row another write already moved forward. `trustContent` is for rows a
-// Firestore write just committed: device clocks must not veto those.
-const resolveMusicNoteCatalogRow = (prior: any, item: any, trustContent: boolean): any => {
+// Firestore write just committed: device clocks must not veto those. A folder the
+// commit wrote (on either side) wins regardless of its stamp.
+const resolveMusicNoteCatalogRow = (
+  prior: any,
+  item: any,
+  trustContent: boolean,
+  itemFolders: string[] = [],
+  priorFolders: string[] = [],
+): any => {
   if (!prior) return item;
   const older = !trustContent && Number(item.updatedAtMs || 0) > 0
     && Number(prior.updatedAtMs || 0) > Number(item.updatedAtMs || 0);
@@ -992,7 +1010,9 @@ const resolveMusicNoteCatalogRow = (prior: any, item: any, trustContent: boolean
   for (const [stamp, ...fields] of MUSIC_NOTE_FOLDER_STAMP_GROUPS) {
     const priorStamp = Number(prior[stamp] || 0);
     const itemStamp = Number(item[stamp] || 0);
-    const source = priorStamp > itemStamp ? prior : older && itemStamp > priorStamp ? item : null;
+    const source = itemFolders.includes(stamp) ? item
+      : priorFolders.includes(stamp) || priorStamp > itemStamp ? prior
+        : older && itemStamp > priorStamp ? item : null;
     if (!source || source === base) continue;
     next = { ...next };
     for (const key of [stamp, ...fields]) {
@@ -1010,6 +1030,7 @@ const buildCatalogDelta = (
   revision: number,
   explicitDeletedIds: string[] = [],
   confirmedChangedIds: string[] = [],
+  confirmedFolders: string[] = [],
 ): { delta: CatalogDelta; nextSnapshot: SoridrawCatalogSnapshot } | null => {
   const projectedItems = normalizeCatalogItems(kind, sourceItems);
   if (projectedItems.length > CATALOG_MAX_ITEMS) return null;
@@ -1023,7 +1044,7 @@ const buildCatalogDelta = (
   for (const projected of projectedItems) {
     const id = String(projected.id);
     const prior = previousById.get(id);
-    const item = kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id)) : projected;
+    const item = kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id), committedFolderStamps(confirmedFolders, id)) : projected;
     // A successful exact-item canonical mutation must not vanish because
     // local IndexedDB already had the same row while shared R2 missed it.
     if (!prior || stableItemHash(prior) !== stableItemHash(item) || confirmed.has(id)) {
@@ -1145,6 +1166,7 @@ const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => 
     pendingRevision,
     explicitDeletedIds,
     pending.confirmedChangedIds || [],
+    pending.confirmedFolders || [],
   );
   if (!built) {
     console.warn(`[userDataEngine] ${kind} catalog delta deferred: change set is not safely representable.`);
@@ -1263,10 +1285,16 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     }
   }
   const incomingConfirmed = new Set(options.confirmedChangedIds || []);
+  const folders = new Set<string>(previous?.confirmedFolders || []);
   for (const item of normalizedIncoming) {
     const id = String(item.id);
     // A later list write must not replace a newer row still waiting to publish.
-    byId.set(id, kind === 'musicNote' ? resolveMusicNoteCatalogRow(byId.get(id), item, incomingConfirmed.has(id)) : item);
+    const written = incomingConfirmed.has(id) ? options.confirmedFolderStamps || [] : [];
+    byId.set(id, kind === 'musicNote'
+      ? resolveMusicNoteCatalogRow(byId.get(id), item, incomingConfirmed.has(id), written,
+        committedFolderStamps([...folders], id).filter((stamp) => !written.includes(stamp)))
+      : item);
+    for (const stamp of written) folders.add(`${stamp}:${id}`);
     deleted.delete(id);
   }
   for (const id of options.deletedIds || []) {
@@ -1283,6 +1311,7 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     options: { ...(previous?.options || {}), ...options, deletedIds: Array.from(deleted) },
     dirtyRevision: Math.max(dirtyRevision, previous?.dirtyRevision || 0),
     confirmedChangedIds: [...confirmed].filter((id) => byId.has(id)),
+    confirmedFolders: [...folders].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
   };
   catalogPendingPublishes.set(key, pending);
   if (!persistCatalogPending519(pending)) {

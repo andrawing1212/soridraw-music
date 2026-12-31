@@ -188,3 +188,55 @@ test('a committed save survives reload when the whole list exceeds the pending c
   await reloaded.flush();
   assert.equal(server.items.get('saved').title, 'saved');
 });
+
+const myFolders = (ids, stamp) => ({
+  noteFolderIds: ids, musicNoteFolderIds: ids, noteFolderId: ids[0], noteFolderTitle: `title-${ids[0]}`, noteFolderUpdatedAt: stamp,
+});
+
+const stageFolderCommit = (client, syncItem, folderStampsWritten) => {
+  const source = read('src/services/userDomainSyncService.ts');
+  const start = source.indexOf('export const stageCommittedMusicNoteMembershipDelta');
+  const end = source.indexOf('const stageCommittedMusicNoteColor', start);
+  const stage = vm.runInNewContext(`${toJs(source.slice(start, end).replace('export const', 'const'), ts.ModuleKind.None)}\nstageCommittedMusicNoteMembershipDelta`, {
+    projectCatalogItemForSync: client.engine.projectCatalogItemForSync,
+    scheduleCatalogSnapshotPublishIfDirty: client.engine.scheduleCatalogSnapshotPublishIfDirty,
+  });
+  stage({ domain: 'musicNote', operation: 'folder-update', uid: UID, documentIds: ['a'], syncItems: [syncItem], folderStampsWritten });
+};
+
+test('every multi-folder field follows the newer folder save, in both directions', async () => {
+  const server = fakeCatalogServer([row('a', myFolders(['default', 'x'], 50)), row('b', { ...myFolders(['default'], 10), updatedAtMs: 40 })]);
+  const pc = createClient(server);
+  await pc.load();
+  // a: stale folders travel with a committed title. b: stale title travels with a newer folder save.
+  pc.stage([row('a', { ...myFolders(['default'], 10), title: 'pc title', updatedAtMs: 60 })], { confirmedChangedIds: ['a'] });
+  pc.stage([row('b', myFolders(['y', 'default'], 30))]);
+  await pc.flush();
+  const a = server.items.get('a');
+  assert.equal(a.title, 'pc title');
+  assert.deepEqual([...a.noteFolderIds], ['default', 'x']);
+  assert.deepEqual([...a.musicNoteFolderIds], ['default', 'x']);
+  const b = server.items.get('b');
+  assert.equal(b.updatedAtMs, 40);
+  assert.deepEqual([...b.noteFolderIds], ['y', 'default']);
+  assert.equal(b.noteFolderTitle, 'title-y');
+});
+
+test('a committed folder move from a slower clock wins, also after reload and a stale list', async () => {
+  const shared = { sharedNoteFolderId: 's-new', sharedNoteFolderUpdatedAt: 900 };
+  const server = fakeCatalogServer([row('a', { ...myFolders(['fast'], 999), ...shared })]);
+  const pc = createClient(server);
+  await pc.load();
+  stageFolderCommit(pc, row('a', { ...myFolders(['slow'], 20), updatedAtMs: 20, sharedNoteFolderId: 's-old', sharedNoteFolderUpdatedAt: 1 }),
+    ['noteFolderUpdatedAt']);
+  pc.stage([row('a', myFolders(['fast'], 999))]); // a stale list must not replace the pending commit
+  const reloaded = createClient(server, pc.storage);
+  assert.equal(reloaded.engine.getPendingCatalogPublishCount(UID), 1);
+  await reloaded.load();
+  await reloaded.flush();
+  const a = server.items.get('a');
+  assert.deepEqual([...a.noteFolderIds], ['slow']);
+  assert.equal(a.sharedNoteFolderId, 's-new', 'the folder this commit did not write keeps the newer value');
+  const page = read('src/pages/FavoritesPage.tsx');
+  assert.equal(page.match(/folderStampsWritten: Object\.keys/g).length, 2);
+});

@@ -19,7 +19,7 @@ const bundle = async () => {
   const { outputFiles } = await build({
     stdin: {
       contents: `export * from './src/hooks/useFeatureAccess';
-        export { ExploreSunoPlayer } from './src/components/explore/ExploreSunoPlayer';
+        export { ExploreSunoPlayer, SunoEmbedPlayer } from './src/components/explore/ExploreSunoPlayer';
         export { ingestFeatureFlagValue } from './src/services/featureFlagService';`,
       resolveDir: root,
       loader: 'ts',
@@ -72,4 +72,16 @@ test('iframe 은 재생에 필요한 권한만 갖고 앱 창 이동은 허용�
   assert.equal(html.match(/<iframe /g).length, 1);
   assert.equal(html.match(/ sandbox="([^"]*)"/)[1],
     'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+});
+
+test('선택 직후에는 곡 정보가 담긴 비조작 placeholder 가 iframe 아래에 그려진다', async () => {
+  globalThis.window = { location: { hostname: 'soridraw.com' }, dispatchEvent() {} };
+  const app = await bundle();
+  const request = { id: 't1', title: '합성 곡', selected: 'https://suno.com/song/' + id, coverUrl: 'data:,c' };
+  const html = renderToStaticMarkup(createElement(app.SunoEmbedPlayer, { request, close() {} }));
+  const placeholder = html.slice(html.indexOf('class="suno-loading"'), html.indexOf('class="suno-frame"'));
+  assert.ok(placeholder.includes('합성 곡') && placeholder.includes('src="data:,c"'));
+  assert.ok(!/<(button|a|input)[ >]|role="(button|progressbar|slider)"|\d:\d\d/.test(placeholder));
+  assert.equal(html.match(/<iframe /g).length, 1);
+  assert.match(html, /<iframe [^>]*\binert=""/);
 });

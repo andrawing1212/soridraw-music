@@ -133,7 +133,7 @@ import { markCacheDiagnostic } from './lib/cacheDiagnostics';
 import { canUseWarmCatalogWithoutRemote, readCatalogProfileRevision } from './lib/catalogWarmCachePolicy';
 import { scheduleListBundleWrite, subscribeListBundle, readListBundleFromServerOnce } from './lib/listBundleCache';
 import { schedulePreviewAdaptiveListIndexPublishIfDirty } from './lib/adaptiveListIndexV2';
-import { refreshCatalogSnapshotAfterKnownMutation, rememberMusicNoteMediaPreview, readPreservedMusicNoteMedia, registerMusicNoteRemovalRecheck } from './lib/userDataEngine';
+import { refreshCatalogSnapshotAfterKnownMutation, rememberMusicNoteMediaPreview, readPreservedMusicNoteMedia, registerMusicNoteRemovalRecheck, cancelPendingMusicNoteCatalogUpserts } from './lib/userDataEngine';
 import { createMusicNoteRemovalRecheck } from './lib/musicNoteRemovalRecheck';
 import { repairMusicNoteCatalogRows } from './lib/musicNoteCatalogRepairClient';
 const SORIDRAW_ADAPTIVE_LIST_INDEX_V2_20260906 = true;
@@ -809,12 +809,19 @@ const writeFavoriteDeletedTombstoneIds = (uid: string, ids: Set<string>) => {
   }
 };
 
+// #1604: every removal (mark or Trash) must beat a list repair still in progress.
+const noteMusicNoteRemoval = (uid: string, ids: string[]) => {
+  musicNoteRemovalRecheck.noteRemoved(ids);
+  repairMusicNoteCatalogRows.noteRemoved(ids);
+  cancelPendingMusicNoteCatalogUpserts(uid, ids);
+};
+
 const rememberFavoriteDeletedTombstones = (uid: string, ids: string[]) => {
   const safeIds = Array.from(new Set((ids || []).map((id) => String(id || '').trim()).filter(Boolean)));
   if (!uid || safeIds.length === 0) return;
   const tombstones = getFavoriteDeletedTombstoneIds(uid);
   safeIds.forEach((id) => tombstones.add(id));
-  musicNoteRemovalRecheck.noteRemoved(safeIds);
+  noteMusicNoteRemoval(uid, safeIds);
   revokeNoteDocuments(uid, safeIds);
   writeFavoriteDeletedTombstoneIds(uid, tombstones);
 
@@ -11628,6 +11635,7 @@ const toggleCycleVariantSelection = (
           }
         }
 
+        if (isTrashSignal) noteMusicNoteRemoval(uid, exactDocumentIds);
         if (isRemovalOperation && !isTrashSignal) {
           rememberFavoriteDeletedTombstones(uid, exactDocumentIds);
         } else if (
@@ -13487,6 +13495,7 @@ const toggleCycleVariantSelection = (
         searchTokens: (sanitizedUpdates.searchTokens || (currentFavorite ? buildFavoriteSearchTokens({ ...currentFavorite, ...sanitizedUpdates, id }) : undefined)),
       });
       if (isTrashMove) {
+        if (user?.uid) noteMusicNoteRemoval(user.uid, [id]);
         sanitizedUpdates = { ...sanitizedUpdates, __musicNoteTrashSync: true };
         applyFavoriteUpdateToLocalState([id]);
         if (user?.uid && currentFavorite) rememberRecentHeartAuthority(user.uid, currentFavorite, false, id, favoriteUpdatedAtMs, true);

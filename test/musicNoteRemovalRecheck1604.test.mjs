@@ -196,7 +196,11 @@ const repairClient = (server, canonical) => {
     readCanonical: async (id) => { reads.push(id); return canonical.get(id) ?? null; },
     publish: (uid, rows) => client.engine.publishCanonicalMusicNoteCatalogRows(uid, rows),
   });
-  return { ...client, reads, repair: (rows) => repair(UID, rows) };
+  const removed = (ids) => {
+    repair.noteRemoved?.(ids);
+    client.engine.cancelPendingMusicNoteCatalogUpserts?.(UID, ids);
+  };
+  return { ...client, reads, removed, repair: (rows) => repair(UID, rows) };
 };
 
 test('a stale list title is replaced from the canonical document, only its title fields', async () => {
@@ -246,4 +250,37 @@ test('an unconfirmed or older local title never overwrites the list; agreeing ro
 test('the app repairs on detail open and on the first server Catalog', () => {
   assert.match(read('src/pages/FavoritesPage.tsx'), /repairMusicNoteCatalogRows\(ownerUid, \[\{ \.\.\.nextSong/);
   assert.match(read('src/App.tsx'), /repairMusicNoteCatalogRows\(currentUser\.uid, unlisted\)/);
+});
+
+test('a song removed while its canonical document is being read is not put back', async () => {
+  const server = fakeCatalogServer([row('a'), row('b')]);
+  const device = repairClient(server, new Map([
+    ['a', row('a', { title: 'new a' })], ['b', row('b', { title: 'new b' })],
+  ]));
+  const running = device.repair([row('a', { title: 'new a' }), row('b', { title: 'new b' })]);
+  // Trash on this device: the deletion is staged while the reads are running.
+  device.stage([], { deletedIds: ['a'] });
+  device.removed(['a']);
+  await running;
+  await device.flush();
+  await device.flush();
+  assert.equal(server.items.has('a'), false);
+  assert.equal(server.items.get('b').title, 'new b');
+});
+
+test('a removal that arrives after the repair was queued cancels that row', async () => {
+  const server = fakeCatalogServer([row('other')]);
+  const device = repairClient(server, new Map([['a', row('a', { saved: true })]]));
+  await device.repair([row('a')]);
+  // Another device removed it before the queued delta was sent.
+  device.removed(['a']);
+  await device.flush();
+  assert.equal(server.items.has('a'), false);
+});
+
+test('the app reports every removal path to the list repair', () => {
+  const app = read('src/App.tsx');
+  assert.match(app, /safeIds\.forEach\(\(id\) => tombstones\.add\(id\)\);\s+noteMusicNoteRemoval\(uid, safeIds\);/);
+  assert.match(app, /if \(isTrashSignal\) noteMusicNoteRemoval\(uid, exactDocumentIds\);/);
+  assert.match(app, /if \(isTrashMove\) \{\s+if \(user\?\.uid\) noteMusicNoteRemoval\(user\.uid, \[id\]\);/);
 });

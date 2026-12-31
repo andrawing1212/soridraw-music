@@ -22,11 +22,14 @@ export const createMusicNoteCatalogRepair = (deps: {
   publish: (uid: string, rows: any[]) => void;
 }) => {
   const checked = new Set<string>();
+  const removalCounts = new Map<string, number>();
   let reads = 0;
 
   // Returns the published rows so the caller can show them at once.
-  return async (uid: string, visibleRows: any[]): Promise<any[]> => {
+  const repair = async (uid: string, visibleRows: any[]): Promise<any[]> => {
     if (!uid || visibleRows.length === 0) return [];
+    // A removal from here on outranks whatever is read below.
+    const removalsBefore = new Map(removalCounts);
     const catalogRows = await deps.readCatalogRows(uid);
     if (!catalogRows) return [];
     const catalogById = new Map(catalogRows.map((row) => [rowId(row), row]));
@@ -62,8 +65,14 @@ export const createMusicNoteCatalogRepair = (deps: {
       }
       next.updatedAtMs = Math.max(Number(listed.updatedAtMs || 0), Number(canonical.updatedAtMs || 0));
       return next;
-    }))).filter(Boolean) as any[];
+    }))).filter((row: any) => row && removalCounts.get(rowId(row)) === removalsBefore.get(rowId(row))) as any[];
     if (repaired.length) deps.publish(uid, repaired);
     return repaired;
   };
+
+  return Object.assign(repair, {
+    noteRemoved: (ids: string[]): void => {
+      for (const id of ids) removalCounts.set(id, (removalCounts.get(id) || 0) + 1);
+    },
+  });
 };

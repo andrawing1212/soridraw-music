@@ -1382,6 +1382,18 @@ export const publishCanonicalMusicNoteCatalogRows = (uid: string, rows: any[]): 
   });
 };
 
+// #1604: a removal outranks an upsert of the same row that was not sent yet.
+export const cancelPendingMusicNoteCatalogUpserts = (uid: string, ids: string[]): void => {
+  const pending = restoreCatalogPending519('musicNote', uid);
+  const removed = new Set(ids);
+  if (!pending || !pending.sourceItems.some((item) => removed.has(String(item.id)))) return;
+  pending.sourceItems = pending.sourceItems.filter((item) => !removed.has(String(item.id)));
+  pending.confirmedChangedIds = pending.confirmedChangedIds?.filter((id) => !removed.has(id));
+  if (!persistCatalogPending519(pending) && typeof localStorage !== 'undefined') {
+    try { localStorage.removeItem(pendingStorageKey519('musicNote', uid)); } catch {}
+  }
+};
+
 export const getPendingCatalogPublishCount = (uid: string): number => {
   if (!uid) return 0;
   restoreCatalogPending519('musicNote', uid);

@@ -293,6 +293,7 @@ test('한 곡의 가사 이력 병합 예외는 그 곡만 보류하고 다른 �
   const marker = () => JSON.parse([...pc.storage].find(([key]) => key.startsWith('soridraw_recent_text_pending'))[1]);
   assert.deepEqual(marker().songIds, [sid(1)], '실패한 초안만 대기 유지');
   assert.equal(pc.timers.size, 0);
+  assert.equal(marker().held, true, '보류만 남으면 서버 읽기·다른 곡 저장을 막지 않는다');
   // 보류 곡이 남아 있어도 이후 편집은 계속 정산된다. 그 곡만 있어도 marker 는 지워지지 않는다.
   pc.editSong(3, { title: 'C2' });
   await pc.fireTimers();

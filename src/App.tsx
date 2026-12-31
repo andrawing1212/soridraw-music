@@ -40,7 +40,7 @@ import {
 } from './services/musicNoteFavoriteCountBatch';
 import { needsRecentSongsServerRead, needsRecentSongsSignalRecheck, canAcknowledgeRecentSongsInlineSignal, needsRecentSongsRetainedDraftGapRead460, shouldDeferRecentSongsServerReadForPendingText, hasRecentSongsCacheRecoveryFence, markRecentSongsCacheRecoveryFence, stageRecentLyricOrCommitExact } from './lib/recentSongsSyncGate';
 import { planRecentUnconfirmedRecovery436, patchExactRecentTextRow436, readRecentLyricHistory, appendRecentLyricVersion, mergeRecentLyricHistory, sameLyricVersionContent, resolveRecentLyricLocalView, stepRecentLyricLocalView, recentLyricCursorKey, captureDisplayedKoreanLyric, musicNoteLyricFingerprint, assertRecentLyricHistoryBudget, recentLyricBytes, mergeLyricOriginIds, assertLyricOriginReferencesKept, buildStudioHeartWritePayload, isKnownNewStudioHeartDocument, type LyricHistoryEntry, type LyricHistoryLane, type LyricHistoryV1 } from './lib/recentUnconfirmedRecovery436';
-import { addPendingRecentTextRow, applyPendingRecentTextRows } from './lib/recentPendingTextRows';
+import { addPendingRecentTextRow, applyPendingRecentTextRows, keepHeldRecentRows } from './lib/recentPendingTextRows';
 import { protectRecentCanonicalSnapshotFromPreview453, pickRecentSongLiveTextPreview457, pickRecentSongLiveAppliedKeywords457 } from './lib/recentSongCanonicalPreviewGuard453';
 import './data/v2PreviewShadowMirror';
 import { createSoridrawSongId, isSoridrawSongId } from './data/v2LiveMutation';
@@ -438,6 +438,8 @@ type RecentSongTextPendingMarker = {
   updatedAtMs: number;
   // #1604: 아직 정산하지 않은 모든 편집 곡의 stable id(재접속 복구용). 구버전 marker 에는 없다.
   songIds?: string[];
+  // 병합 불가로 보류한 곡만 남은 상태. 서버 읽기와 다른 곡의 저장을 막지 않는다.
+  held?: boolean;
 };
 const getRecentSongTextPendingStorageKey = (uid: string) => `${RECENT_SONG_TEXT_PENDING_STORAGE_BASE}_${uid}`;
 const readRecentSongTextPendingMarker = (uid: string): RecentSongTextPendingMarker | null => {
@@ -454,6 +456,7 @@ const readRecentSongTextPendingMarker = (uid: string): RecentSongTextPendingMark
       mutationEpoch: Math.max(0, Math.floor(Number(parsed?.mutationEpoch || 0))),
       updatedAtMs: Math.max(0, Math.floor(Number(parsed?.updatedAtMs || 0))),
       songIds: Array.isArray(parsed?.songIds) ? parsed.songIds.map(String).slice(-10) : [],
+      held: parsed?.held === true,
     };
   } catch { return null; }
 };
@@ -14254,9 +14257,9 @@ const unlockAllFavorites = async () => {
       // a draft to protect. It must not permanently block the canonical
       // read after login; the UID's backup remains untouched.
       if (recentSongsSaveInFlightRef.current > 0 || shouldDeferRecentSongsServerReadForPendingText({
-        hasPendingMarker: hasRecentSongTextPendingMarker(user.uid),
+        hasPendingMarker: hasRecentSongTextPendingMarker(user.uid) && !readRecentSongTextPendingMarker(user.uid)?.held,
         cachedSongCount: latestCache?.history?.length || 0,
-        pendingInMemorySongCount: recentSongTextWritePendingRef.current?.uid === user.uid
+        pendingInMemorySongCount: recentSongTextWritePendingRef.current?.uid === user.uid && !recentSongTextWritePendingRef.current.held
           ? recentSongTextWritePendingRef.current.songs.length : 0,
       })) return;
       if (recentSongsSessionReadInFlightUids.has(user.uid)) return;
@@ -14271,9 +14274,9 @@ const unlockAllFavorites = async () => {
           if (recentReadMutationEpoch !== readRecentSongsMutationEpoch(user.uid)) return;
           const currentCache = loadRecentSongsCache(user.uid);
           if (recentSongsSaveInFlightRef.current > 0 || shouldDeferRecentSongsServerReadForPendingText({
-            hasPendingMarker: hasRecentSongTextPendingMarker(user.uid),
+            hasPendingMarker: hasRecentSongTextPendingMarker(user.uid) && !readRecentSongTextPendingMarker(user.uid)?.held,
             cachedSongCount: currentCache?.history?.length || 0,
-            pendingInMemorySongCount: recentSongTextWritePendingRef.current?.uid === user.uid
+            pendingInMemorySongCount: recentSongTextWritePendingRef.current?.uid === user.uid && !recentSongTextWritePendingRef.current.held
               ? recentSongTextWritePendingRef.current.songs.length : 0,
           })) return;
 
@@ -14324,7 +14327,10 @@ const unlockAllFavorites = async () => {
             currentCache?.history || [],
             getLiveSoridrawSongId,
           );
-          const visibleServerHistory453 = protectedRecent453.songs;
+          const heldMarker = readRecentSongTextPendingMarker(user.uid);
+          const visibleServerHistory453 = keepHeldRecentRows(
+            protectedRecent453.songs, currentCache?.history || [],
+            heldMarker?.held ? heldMarker.songIds || [] : [], getLiveSoridrawSongId);
           if (!protectedRecent453.hasUnsettledPreview) {
             acknowledgeRecentGeneratedSongs(user.uid, firestoreSongs);
           }
@@ -17703,6 +17709,7 @@ ${normalizePromptForDisplay(result.prompt)}
         mutationEpoch: pending.mutationEpoch,
         updatedAtMs: Date.now(),
         songIds: failedRows.map((row) => getLiveSoridrawSongId(row)).filter(Boolean) as string[],
+        held: true,
       });
       if (auth.currentUser?.uid === pending.uid)
         showToast('가사 이력 서버 저장이 완료되지 않았습니다. 기존 기록과 저장 대기 상태를 유지합니다.');
@@ -17896,6 +17903,7 @@ ${normalizePromptForDisplay(result.prompt)}
       mutationEpoch: marker.mutationEpoch,
       syncItem,
       syncItems,
+      held: marker.held,
     };
 
     const age = Math.max(0, Date.now() - marker.updatedAtMs);
@@ -17934,7 +17942,10 @@ ${normalizePromptForDisplay(result.prompt)}
         if (!stableId || getLiveSoridrawSongId(nextSong) !== stableId) throw new Error('recent-lyric-local-capacity');
         if (recentSongTextWritePendingRef.current) await flushRecentSongTextWrite();
         latestLyricEditRow(source,uid);
-        if (recentSongTextWritePendingRef.current || hasRecentSongTextPendingMarker(uid) || recentSongsSaveInFlightRef.current > 0)
+        const stillPending = recentSongTextWritePendingRef.current;
+        if ((stillPending && !stillPending.held)
+          || (hasRecentSongTextPendingMarker(uid) && !readRecentSongTextPendingMarker(uid)?.held)
+          || recentSongsSaveInFlightRef.current > 0)
           throw new Error('recent-lyric-pending-other-song');
         // If even the tiny recovery fence cannot be made durable, do not claim
         // the edit is saved or allow an old local cache to masquerade as current.
@@ -18933,7 +18944,9 @@ ${normalizePromptForDisplay(result.prompt)}
             latestGenerationBatchId: (nextCommittedHistory[0]?.appliedKeywords as any)?.generationBatchId || null,
           });
           const pendingRecentTextWrite = recentSongTextWritePendingRef.current;
-          if (pendingRecentTextWrite) {
+          // 보류(held) 초안은 하트만으로 쓰기를 만들지 않는다. 새 대기분을 만드는 분기는 그 초안을 이어받는다.
+          const carriedRows = pendingRecentTextWrite?.syncItems;
+          if (pendingRecentTextWrite && !pendingRecentTextWrite.held) {
             // A real title/lyrics edit was already waiting to be committed.
             // Keep heart as that edit's commit boundary, but do not create a
             // user_recent_songs write for a plain save/unsave click.
@@ -18943,7 +18956,7 @@ ${normalizePromptForDisplay(result.prompt)}
               songs: nextCommittedHistory,
               mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
               syncItem: nextCommittedSong,
-              syncItems: addPendingRecentTextRow<any>(pendingRecentTextWrite.syncItems, nextCommittedSong, isSameRecentSongSyncItem),
+              syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),
             };
             await flushRecentSongTextWrite();
           } else if (wasDetachedBeforeToggle) {
@@ -18958,6 +18971,7 @@ ${normalizePromptForDisplay(result.prompt)}
               mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
               mutationEpoch: readRecentSongsMutationEpoch(user.uid),
               syncItem: nextCommittedSong,
+              syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),
             };
             await flushRecentSongTextWrite();
           } else if (
@@ -18977,6 +18991,7 @@ ${normalizePromptForDisplay(result.prompt)}
               mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
               mutationEpoch: readRecentSongsMutationEpoch(user.uid),
               syncItem: nextCommittedSong,
+              syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),
             };
             await flushRecentSongTextWrite();
           } else {
@@ -18996,6 +19011,7 @@ ${normalizePromptForDisplay(result.prompt)}
                 mirrorTargets: buildRecentMirrorTargets([nextCommittedSong], 'upsert'),
                 mutationEpoch: readRecentSongsMutationEpoch(user.uid),
                 syncItem: nextCommittedSong,
+                syncItems: addPendingRecentTextRow<any>(carriedRows, nextCommittedSong, isSameRecentSongSyncItem),
               };
               await flushRecentSongTextWrite();
             }

@@ -15,6 +15,17 @@ export const addPendingRecentTextRow = <T>(
   return [...previous.filter((item) => !isSame(item, row)), row].slice(-MAX_PENDING_ROWS);
 };
 
+/** 병합 불가로 보류한 곡은 정본을 읽어도 그 행만 로컬 초안을 유지한다. 정본에서 삭제된 곡은 되살리지 않는다. */
+export const keepHeldRecentRows = <T extends RecentRecoverySong>(
+  canonical: readonly T[],
+  cached: readonly T[],
+  heldIds: readonly string[],
+  getStableId: (song: T) => string | null,
+): T[] => canonical.map((row) => {
+  const id = getStableId(row);
+  return (id && heldIds.includes(id) && cached.find((item) => getStableId(item) === id)) || row;
+});
+
 /**
  * 대기 중인 편집을 정본 행 목록에 텍스트만 덧씌운다. 삭제된 곡과 더 새로운 정본 텍스트가 있는 곡은
  * 건너뛴다(patchExactRecentTextRow436 규칙 그대로). applied 는 실제로 반영한 곡의 결과 행이다.

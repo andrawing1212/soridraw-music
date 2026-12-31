@@ -276,3 +276,34 @@ test('비활성 문서가 있는 곡: 오프라인이거나 원격 보류 상태
     assert.equal(client.saveAttempts, 0);
   }
 });
+
+test('폴더 저장·개별 폴더 변경의 동기화 항목에는 정산 전 행의 화면 전용 표시가 남지 않는다', async () => {
+  const page = readFileSync('src/pages/FavoritesPage.tsx', 'utf8').replace(/\r\n/g, '\n');
+  const start = page.indexOf('const commitMusicNoteFolderUpdates = async');
+  const end = page.indexOf('const patchMusicNoteIndividualFolderChangesLocally');
+  assert.ok(start >= 0 && end > start);
+  const pending = { id: ID, firestoreId: ID, uid: UID, title: '처음 제목', __studioHeartPendingLocal: true };
+  let rows = [pending];
+  const sent = [];
+  const context = vm.createContext({
+    favoritesStore: { getFavorites: () => rows },
+    // 정산이 끝나면 저장소의 행은 정본이 되지만, 호출자가 먼저 잡은 행에는 표시가 남아 있다.
+    settlePendingStudioHeartSave: async () => { rows = [{ ...pending, __studioHeartPendingLocal: undefined }]; },
+    MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT: 400,
+    writeBatch: () => ({ update() {}, commit: async () => {} }),
+    doc: (_db, _collection, id) => ({ id }),
+    db: {},
+    user: { uid: UID },
+    activeFavoriteSource: [pending],
+    favorites: [pending],
+    getFavoriteDocumentId: (song) => song?.firestoreId || song?.id || '',
+    runV1MutationBoundary: async (mutation) => { sent.push(...mutation.syncItems); },
+  });
+  vm.runInContext(toJs(page.slice(start, end) + '\nglobalThis.api = { commitMusicNoteFolderUpdates, commitMusicNoteIndividualFolderPatches };'), context);
+  await context.api.commitMusicNoteFolderUpdates([ID], { noteFolderIds: ['f1'] });
+  rows = [pending];
+  await context.api.commitMusicNoteIndividualFolderPatches([{ id: ID, updates: { noteFolderIds: [] } }], 'folder-update', [pending]);
+  assert.equal(sent.length, 2);
+  for (const item of sent) assert.equal('__studioHeartPendingLocal' in item, false);
+  assert.deepEqual(sent.map((item) => [...item.noteFolderIds]), [['f1'], []]);
+});

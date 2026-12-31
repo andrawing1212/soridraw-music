@@ -3850,7 +3850,10 @@ export default function FavoritesPage({
       // bounds its own payload to 10 ids (truncated flag) in buildSignal.
       const syncItems = chunk.map((id) => {
         const source = sourceFavorites.find((item: any) => String(item?.firestoreId || item?.id || '') === id);
-        return source ? { ...source, ...updates, id, firestoreId: id, updatedAtMs: Date.now() } : null;
+        if (!source) return null;
+        // 정산 전에 잡은 행의 화면 전용 표시가 남으면 Catalog delta·기기 신호에서 그 곡이 버려진다.
+        const { __studioHeartPendingLocal: _screenOnly, ...row } = source;
+        return { ...row, ...updates, id, firestoreId: id, updatedAtMs: Date.now() };
       }).filter(Boolean);
       await runV1MutationBoundary({
         domain: 'musicNote',
@@ -3886,7 +3889,10 @@ export default function FavoritesPage({
           || sourceFavorites.find((song: any) => getFavoriteDocumentId(song) === id)
           || activeFavoriteSource.find((song: any) => getFavoriteDocumentId(song) === id)
           || favorites.find((song: any) => getFavoriteDocumentId(song) === id);
-        return source ? { ...source, ...updates, id, firestoreId: id, updatedAtMs: Date.now() } : null;
+        if (!source) return null;
+        // 정산 전에 잡은 행의 화면 전용 표시가 남으면 Catalog delta·기기 신호에서 그 곡이 버려진다.
+        const { __studioHeartPendingLocal: _screenOnly, ...row } = source;
+        return { ...row, ...updates, id, firestoreId: id, updatedAtMs: Date.now() };
       }).filter(Boolean);
       await runV1MutationBoundary({
         domain: 'musicNote', operation, uid: user?.uid || '',

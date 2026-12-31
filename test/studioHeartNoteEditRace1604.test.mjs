@@ -37,7 +37,7 @@ const ID = 'rs_new_song';
 const denied = () => Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
 const tick = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r)); };
 
-const createClient = ({ serverDoc = null, baselineSaved = false, desiredSaved = true, online = true, saveFails = false } = {}) => {
+const createClient = ({ serverDoc = null, baselineSaved = false, desiredSaved = true, online = true, saveFails = false, superseded = false } = {}) => {
   storage.clear();
   const server = { docs: new Map(serverDoc ? [[ID, { ...serverDoc }]] : []), log: [] };
   const heartSong = { soridrawSongId: 'sd_1', title: '처음 제목', koreanTitle: '처음 제목', favoriteFirestoreId: ID };
@@ -54,7 +54,7 @@ const createClient = ({ serverDoc = null, baselineSaved = false, desiredSaved = 
     server.log.push('update');
   };
   let releaseSave = null;
-  const client = { server, toasts, holdSave: false, releaseSave: () => releaseSave?.(), rows: () => rows };
+  const client = { server, toasts, saveFails, saveAttempts: 0, holdSave: false, releaseSave: () => releaseSave?.(), rows: () => rows };
   const context = vm.createContext({
     console: { warn() {}, error() {}, log() {} },
     ...batch,
@@ -79,7 +79,8 @@ const createClient = ({ serverDoc = null, baselineSaved = false, desiredSaved = 
     runV1MutationBoundary: async (_context, write) => (typeof write === 'function' ? write() : write),
     toggleFavorite: async (song) => {
       if (client.holdSave) await new Promise((resolve) => { releaseSave = resolve; });
-      if (saveFails) throw new Error('unavailable');
+      client.saveAttempts += 1;
+      if (client.saveFails) throw new Error('unavailable');
       server.docs.set(ID, { ...(server.docs.get(ID) || {}), uid: UID, title: song.title, koreanTitle: song.koreanTitle, favoriteRemoved: false });
       server.log.push('heart-save');
       rows = [{ ...song, id: ID, firestoreId: ID, uid: UID }];
@@ -92,7 +93,7 @@ const createClient = ({ serverDoc = null, baselineSaved = false, desiredSaved = 
     scheduleStudioHeartPendingIntent() {},
     removeStudioHeartIntentLocal: (uid, id) => batch.removeStudioHeartPendingIntent(uid, id),
     updateStudioHeartPendingIntent() {},
-    isStudioHeartRemoteSuperseded: () => false,
+    isStudioHeartRemoteSuperseded: () => superseded,
     STUDIO_HEART_HANDOFF_ENABLED: false,
     STUDIO_HEART_RETRY_MS: 60_000,
     normalizeFavoriteTitleFields: (value) => value,
@@ -132,6 +133,9 @@ const createClient = ({ serverDoc = null, baselineSaved = false, desiredSaved = 
   return client;
 };
 
+// 전송 전에 거절된 것으로 표시돼야 상세 저장이 임시본을 복원한다.
+const heartPending = { message: 'music-note-heart-save-pending', musicNoteCanonicalWriteRejected: true };
+const inactive = { uid: UID, title: '처음 제목', koreanTitle: '처음 제목', favoriteRemoved: true };
 const trash = { hidden: true, favoriteHidden: true, isPublic: false, deletedAt: 1, trashedAt: 1 };
 
 test('새 곡 하트 직후 제목 편집: 그 곡 저장을 먼저 끝내고 편집을 반영한다', async () => {
@@ -186,7 +190,7 @@ test('이미 저장돼 있던 곡(해제 후 재저장, 최종 상태 동일)은
 
 test('저장이 실패하면 편집을 성공으로 만들지 않고 하트 대기분을 남긴다', async () => {
   const client = createClient({ saveFails: true });
-  await assert.rejects(client.api.updateFavorite(ID, { title: '고친 제목' }), /permission|insufficient/i);
+  await assert.rejects(client.api.updateFavorite(ID, { title: '고친 제목' }), heartPending);
   assert.equal(client.server.docs.has(ID), false);
   assert.equal(batch.readStudioHeartPendingIntent(UID, ID).retryCount, 1);
 });
@@ -231,4 +235,44 @@ test('정산 뒤 뮤직노트 새 제목이 최근곡 행에 투영되고 언어
   assert.equal(shown.englishTitle, 'Fixed');
   assert.equal(shown.appliedKeywords.titlesByLanguage.ja, '最初');
   assert.equal(shown.lyrics, recent.lyrics);
+});
+
+test('비활성 문서가 있는 곡: 저장이 실패하면 편집을 쓰지 않고, 재시도 성공 뒤 다시 저장한 편집이 남는다', async () => {
+  const client = createClient({ serverDoc: inactive, saveFails: true });
+  await assert.rejects(client.api.updateFavorite(ID, { title: '고친 제목' }), heartPending);
+  assert.deepEqual(client.server.log, []);
+  assert.equal(client.server.docs.get(ID).title, '처음 제목');
+  assert.ok(batch.readStudioHeartPendingIntent(UID, ID));
+  client.saveFails = false;
+  await client.api.updateFavorite(ID, { title: '고친 제목' });
+  await client.api.flushStudioHeartPendingIntent(ID);
+  assert.equal(client.server.docs.get(ID).title, '고친 제목');
+});
+
+test('진행 중이던 정산이 실패하면 함께 기다린 두 편집 모두 새 정산까지 기다리고 쓰지 않는다', async () => {
+  const client = createClient({ serverDoc: inactive, saveFails: true });
+  client.holdSave = true;
+  const settling = client.api.flushStudioHeartPendingIntent(ID);
+  await tick();
+  const results = [];
+  const edits = ['하나', '둘'].map((title) => client.api.updateFavorite(ID, { title })
+    .then(() => results.push('wrote'), (error) => results.push(error.message)));
+  await tick();
+  client.releaseSave();
+  await tick();
+  assert.deepEqual(results, [], '두 번째 편집도 새로 시작한 정산을 기다린다');
+  client.releaseSave();
+  await Promise.all([settling, ...edits]);
+  assert.deepEqual(results, ['music-note-heart-save-pending', 'music-note-heart-save-pending']);
+  assert.equal(client.saveAttempts, 2);
+  assert.deepEqual(client.server.log, []);
+});
+
+test('비활성 문서가 있는 곡: 오프라인이거나 원격 보류 상태면 편집을 쓰지 않는다', async () => {
+  for (const options of [{ online: false }, { superseded: true }]) {
+    const client = createClient({ serverDoc: inactive, ...options });
+    await assert.rejects(client.api.updateFavorite(ID, { title: '고친 제목' }), heartPending);
+    assert.deepEqual(client.server.log, []);
+    assert.equal(client.saveAttempts, 0);
+  }
 });

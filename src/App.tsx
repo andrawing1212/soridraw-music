@@ -13175,7 +13175,8 @@ const toggleCycleVariantSelection = (
 
   // 새로 하트 저장(또는 해제 후 재저장)한 곡은 30초 정산 전까지 서버에 활성 문서가 없다. Rules 는 없는 문서의 수정·읽기를 거절하고,
   // 비활성 문서를 먼저 고치면 뒤늦은 정산이 옛 값으로 덮는다. 뮤직노트에서 그 곡을 쓰기 전에 그 곡의 저장만 먼저 끝낸다.
-  // 편집하지 않는 곡은 30초 계약 그대로다. 오프라인·실패면 아무것도 확정하지 않고 기존 실패·재시도 경로를 따른다.
+  // 편집하지 않는 곡은 30초 계약 그대로다. 저장을 끝내지 못하면(오프라인·실패·원격 보류) throw 해 편집을 쓰지 않는다:
+  // 비활성 문서가 있는 곡은 그대로 쓰면 성공해 버리고 뒤늦은 재시도가 덮는다. 전송 전 거절이므로 임시본은 복원·보존된다.
   const settleStudioHeartSaveBeforeNoteWrite = async (documentId: string) => {
     const uid = String(user?.uid || '').trim();
     const safeDocumentId = String(documentId || '').trim();
@@ -13183,9 +13184,19 @@ const toggleCycleVariantSelection = (
       const intent = readStudioHeartPendingIntent(uid, safeDocumentId);
       return Boolean(intent && intent.desiredSaved && !intent.baselineSaved);
     };
-    if (!uid || !safeDocumentId || !needsSave() || navigator.onLine === false) return;
-    await studioHeartCommitWaitRef.current.get(safeDocumentId);
-    if (needsSave()) await flushStudioHeartPendingIntent(safeDocumentId);
+    if (!uid || !safeDocumentId || !needsSave()) return;
+    const waitForCommit = async () => {
+      while (studioHeartCommitInFlightRef.current.has(safeDocumentId)) await studioHeartCommitWaitRef.current.get(safeDocumentId);
+    };
+    await waitForCommit();
+    if (needsSave() && navigator.onLine !== false) {
+      // 함께 기다리던 다른 호출자가 방금 새 정산을 시작했다면 그것을 기다리고, 아니면 여기서 시작한다.
+      if (!studioHeartCommitInFlightRef.current.has(safeDocumentId)) await flushStudioHeartPendingIntent(safeDocumentId);
+      await waitForCommit();
+    }
+    if (needsSave()) {
+      throw Object.assign(new Error('music-note-heart-save-pending'), { musicNoteCanonicalWriteRejected: true });
+    }
   };
 
   // titleRevisionBaseArg: 제목 편집을 시작한 시점의 서버 titleRevision(임시본이 기억). 제목 키가 바뀌는 저장은

@@ -382,19 +382,6 @@ function GenreHierarchySelectorComponent({
     return normalizeSelectionList(pendingSubIds);
   }, [pendingSubIds]);
 
-  const [isBackdropBlurReady, setIsBackdropBlurReady] = useState(false);
-
-  useEffect(() => {
-    if (activeGroup) {
-      const handle = requestAnimationFrame(() => {
-        setIsBackdropBlurReady(true);
-      });
-      return () => cancelAnimationFrame(handle);
-    } else {
-      setIsBackdropBlurReady(false);
-    }
-  }, [activeGroup]);
-
   useEffect(() => {
     onModalStateChange?.(!!activeGroup);
   }, [activeGroup, onModalStateChange]);
@@ -1322,18 +1309,15 @@ function GenreHierarchySelectorComponent({
           {activeGroup && (
             <motion.div
               key="genre-hierarchy-modal"
-              popup="genreBackdrop"
+              popup="workspaceBackdrop"
               className="fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none"
             >
               <div
-                className={cn(
-                  "absolute inset-0 bg-black/40 transition-none",
-                  isBackdropBlurReady ? "backdrop-blur-sm" : "backdrop-blur-0"
-                )}
+                className="soridraw-popup-backdrop absolute inset-0 transition-none"
                 onClick={applyModalChanges}
               />
               <motion.div
-                popup="genreHierarchy"
+                popup="workspaceModal"
                 className="soridraw-studio-genre-modal-panel w-full max-w-md md:max-w-2xl lg:max-w-3xl rounded-[32px] bg-[var(--card-bg)] shadow-2xl overflow-hidden relative z-10"
                 onClick={(e) => e.stopPropagation()}
                 onWheel={blockModalOuterScroll}

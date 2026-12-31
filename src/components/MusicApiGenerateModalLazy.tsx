@@ -11,7 +11,7 @@ export default function MusicApiGenerateModalLazy(props: Props) {
   const content = (
     <Suspense fallback={(
       <div
-        className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/25 backdrop-blur-sm px-3"
+        className="soridraw-popup-backdrop fixed inset-0 z-[9999] flex items-center justify-center px-3"
         role="status"
         aria-label="생성 설정 불러오는 중…"
         aria-live="polite"

@@ -281,6 +281,38 @@ test('정산 실패는 30초 간격 2회까지만 재시도하고 online 복귀 
   assert.equal(server.writes, 1);
 });
 
+test('한 곡의 가사 이력 병합 예외는 그 곡만 보류하고 다른 곡은 저장한다', async () => {
+  const history = (id, text) => ({ ko: { entries: [{ id, at: 1, lang: 'ko', text, title: 't' }], selectedId: id } });
+  const server = createServer([song(1, { lyricGenerationHistoryV1: history('same', 'canonical') }), song(2), song(3)]);
+  const pc = createClient(server, 'pc');
+  pc.mount();
+  pc.editSong(1, { title: 'A2', lyricGenerationHistoryV1: history('same', 'conflict') });
+  pc.editSong(2, { title: 'B2' });
+  await pc.fireTimers();
+  assert.deepEqual([server.song(1).title, server.song(2).title], ['Song 1', 'B2']);
+  const marker = () => JSON.parse([...pc.storage].find(([key]) => key.startsWith('soridraw_recent_text_pending'))[1]);
+  assert.deepEqual(marker().songIds, [sid(1)], '실패한 초안만 대기 유지');
+  assert.equal(pc.timers.size, 0);
+  // 보류 곡이 남아 있어도 이후 편집은 계속 정산된다. 그 곡만 있어도 marker 는 지워지지 않는다.
+  pc.editSong(3, { title: 'C2' });
+  await pc.fireTimers();
+  assert.equal(server.song(3).title, 'C2');
+  pc.listeners.get('online')();
+  await tick();
+  assert.deepEqual(marker().songIds, [sid(1)]);
+});
+
+test('병합 예외 곡은 새 곡 저장 병합도 중단시키지 않는다', () => {
+  const history = (text) => ({ ko: { entries: [{ id: 'same', at: 1, lang: 'ko', text, title: 't' }], selectedId: 'same' } });
+  const { rows, failed } = pendingRows.applyPendingRecentTextRows(
+    [song(9), song(1, { lyricGenerationHistoryV1: history('canonical') }), song(2)],
+    [edit(song(1), { lyricGenerationHistoryV1: history('conflict') }), edit(song(2), { title: 'B2' })],
+    (row) => row.soridrawSongId);
+  assert.deepEqual(rows.map((row) => row.title), ['Song 9', 'Song 1', 'B2']);
+  assert.equal(failed[0].row.soridrawSongId, sid(1));
+  assert.match(app, /heldDrafts\.get/);
+});
+
 test('새 곡 저장 병합에 대기 편집을 덧씌우고 더 새로운 정본 텍스트는 보존한다', () => {
   const stable = (row) => row.soridrawSongId;
   const merged = [song(9), song(1), edit(edit(song(2), { title: '정본 최신' }), {})];

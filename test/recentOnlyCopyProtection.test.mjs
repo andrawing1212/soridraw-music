@@ -36,10 +36,13 @@ const between = (source, start, end, from = 0) => {
 const recovery = await loadModule('src/lib/recentUnconfirmedRecovery436.ts');
 const guard453 = await loadModule('src/lib/recentSongCanonicalPreviewGuard453.ts');
 const gate = await loadModule('src/lib/recentSongsSyncGate.ts');
-const pendingTextRows = { applyPendingRecentTextRows: (rows, pending, getId) => pending.reduce((acc, row) => {
-  const next = recovery.patchExactRecentTextRow436(acc.rows, row, getId);
-  return next ? { rows: next, applied: [...acc.applied, next.find((s) => getId(s) === getId(row))] } : acc;
-}, { rows, applied: [] }) };
+// 실제 helper 를 같은 436 모듈 위에서 불러온다.
+const recoveryUrl = 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(read('src/lib/recentUnconfirmedRecovery436.ts'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText).toString('base64');
+const pendingTextRows = await import('data:text/javascript;base64,' + Buffer.from(ts.transpileModule(read('src/lib/recentPendingTextRows.ts'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText.replace("'./recentUnconfirmedRecovery436'", `'${recoveryUrl}'`)).toString('base64'));
 
 const UID = 'owner-a';
 const sid = (n) => 'sd_' + String(n).padStart(32, '0');

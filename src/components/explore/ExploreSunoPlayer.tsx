@@ -104,13 +104,15 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   const moreButton = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const framed = !!target?.frame && !failed;
-  // The frame fades in over the placeholder. It may already be painted and usable
-  // while load waits on slow resources, so it is never held invisible for long.
+  // The frame fades in over the placeholder and takes no input until it does.
+  // Its paint state is unknowable cross-origin: it may be usable while load waits
+  // on slow resources, so show it after 1s at the latest.
   const [revealed, setRevealed] = useState(false);
   const [settled, setSettled] = useState(false);
+  const shown = loaded || revealed;
   useEffect(() => {
     if (legacy || !framed) return;
-    const timer = setTimeout(() => setRevealed(true), 3000);
+    const timer = setTimeout(() => setRevealed(true), 1000);
     return () => clearTimeout(timer);
   }, [legacy, framed]);
   // Keep the placeholder under the frame until the fade is over.
@@ -221,7 +223,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
       </div>}
       {target?.frame && !failed ? (
         <div key="official-suno-frame" className="suno-frame" hidden={collapsed}>
-          <iframe className={loaded || revealed ? 'suno-ready' : undefined} title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
+          <iframe className={shown ? 'suno-ready' : undefined} inert={!shown} title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
         </div>
       ) : !resolving && <p role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'

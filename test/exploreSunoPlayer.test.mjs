@@ -83,4 +83,5 @@ test('선택 직후에는 곡 정보가 담긴 비조작 placeholder 가 iframe 
   assert.ok(placeholder.includes('합성 곡') && placeholder.includes('src="data:,c"'));
   assert.ok(!/<(button|a|input)[ >]|role="(button|progressbar|slider)"|\d:\d\d/.test(placeholder));
   assert.equal(html.match(/<iframe /g).length, 1);
+  assert.match(html, /<iframe [^>]*\binert=""/);
 });

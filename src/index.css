@@ -925,11 +925,39 @@ body.soridraw-folder-dragging .soridraw-folder-drag-scrollbar {
     will-change: opacity;
   }
 
-  .studio-section-custom-modal-backdrop {
-    background-color: rgba(0, 0, 0, 0.54) !important;
+  body .studio-section-custom-modal-backdrop.soridraw-popup-backdrop {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
+}
+
+/* Workspace 팝업 배경 공통 기준(#1604). 밝기·blur는 여기서만 정한다. 등장·닫힘은 lib/popupEffects.ts workspace*.
+   두 번째 선택자는 Studio Black이 .soridraw-app-root 안의 backdrop-filter를 끄는 규칙보다 앞서기 위한 것이다. */
+:root {
+  --soridraw-popup-dim: rgba(0, 0, 0, 0.4);
+  --soridraw-popup-blur: 4px;
+}
+
+.soridraw-popup-backdrop,
+html body #root .soridraw-app-root .soridraw-popup-backdrop.soridraw-popup-backdrop {
+  background-color: var(--soridraw-popup-dim);
+  -webkit-backdrop-filter: blur(var(--soridraw-popup-blur)) !important;
+  backdrop-filter: blur(var(--soridraw-popup-blur)) !important;
+}
+
+/* 겹쳐 열린 팝업은 배경을 다시 어둡게·흐리게 하지 않는다. */
+.soridraw-popup-backdrop .soridraw-popup-backdrop.soridraw-popup-backdrop,
+.soridraw-popup-backdrop:not([inert]) ~ .soridraw-popup-backdrop,
+html body #root .soridraw-app-root .soridraw-popup-backdrop .soridraw-popup-backdrop.soridraw-popup-backdrop {
+  background-color: transparent;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* 원래 흐림이 없던 화면(모바일 생성곡 미리보기): 밝기만 맞춘다. */
+body .soridraw-popup-backdrop.soridraw-popup-backdrop--dim-only {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* SORIDRAW_440_BADGE_CLICK_CLEAR_FIX

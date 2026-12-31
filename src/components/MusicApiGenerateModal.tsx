@@ -665,14 +665,14 @@ export default function MusicApiGenerateModal({
 
   return (
     <motion.div
-      popup="backdropFast"
-      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden bg-black/25 backdrop-blur-sm px-3 sm:px-4 py-4"
+      popup="workspaceBackdrop"
+      className="soridraw-popup-backdrop fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden px-3 sm:px-4 py-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <motion.div
-        popup="generateSettings"
+        popup="workspaceModal"
         className={`music-api-generate-modal ${isMain ? 'music-api-generate-modal--main' : ''} w-full max-w-[520px] max-h-[calc(100dvh-32px)] rounded-[28px] overflow-hidden flex flex-col ${modalSurface}`}
         onMouseDown={(event) => {
           event.stopPropagation();

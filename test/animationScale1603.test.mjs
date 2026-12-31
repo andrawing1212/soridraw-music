@@ -203,8 +203,7 @@ test('팝업 효과: opacity·y·scale만 쓰고, 배율 0은 즉시 끝나며 1
     }
   }
   // 2664ffa58 직전 값
-  assert.deepEqual(POPUP_MOTION_PROPS.studioModal.initial, { opacity: 0, scale: 0.95, y: 20 });
-  assert.deepEqual(POPUP_MOTION_PROPS.studioModal.transition, { type: 'spring', duration: 0.4, bounce: 0.3 });
+  assert.deepEqual(POPUP_MOTION_PROPS.trackDetail.initial, { opacity: 0, scale: 0.94, y: 18 });
   assert.deepEqual(POPUP_MOTION_PROPS.noteDetail.transition, { duration: 0.18, ease: 'easeOut' });
   assert.equal(scaleMotionProps(POPUP_MOTION_PROPS.noteDetail, 2).exit.transition.duration, 0.36);
 });

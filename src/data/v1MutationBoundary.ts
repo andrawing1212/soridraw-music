@@ -64,6 +64,8 @@ export interface V1MutationBoundaryContext {
   colorCatalogChanged?: boolean;
   // A canonical-confirmed title edit of one exact Music Note document.
   titleCatalogChanged?: boolean;
+  // A canonical-confirmed Suno link/cover edit of one exact Music Note document.
+  mediaCatalogChanged?: boolean;
   // A title revision a direct server read proved higher than the document's.
   inflatedTitleRevision?: number;
   // Folder stamp fields this committed folder mutation wrote.

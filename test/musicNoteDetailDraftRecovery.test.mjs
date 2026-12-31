@@ -146,7 +146,7 @@ test('a pruned recovered detail draft is retired after save and never replayed o
     syncFavoriteSunoCardMedia: noop,
     patchMusicNoteDetailCache: noop,
     closeSelectedSong: noop,
-    isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value, supersededLocalTitleKeys: () => [], supersededTitleSettled: () => false, clearMusicNoteTitleDraft: noop },
+    isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, rememberConfirmedMusicNoteTitle: () => {}, getConfirmedMusicNoteTitleRow: () => null, applyRemoteMusicNoteTitlePreview: value => value, supersededLocalTitleKeys: () => [], supersededTitleSettled: () => false, clearMusicNoteTitleDraft: noop },
     updateFavorite: async (id, updates) => writes.push({ id, updates: structuredClone(updates) }),
   });
 
@@ -253,7 +253,7 @@ test('publication media selection waits for durable draft admission before any p
       explorePublicationDialog:{song,sourceId:'note',state,options,initialSunoIndex:0,selectedSunoIndex:1,titleDraft:null},
       explorePublicationBusyId:null, explorePublicationMutationInFlightRef:{current:inFlight},
       buildPublicationTitlePatch:()=>null, getFavoriteDocumentId:s=>s?.id,
-      isMusicNoteTitleDraftHeld:()=>false,holdMusicNoteTitleDraft:()=>{},releaseMusicNoteTitleDraftHold:()=>{},favoritesStore:{getFavorites:()=>[song],applyRemoteMusicNoteTitlePreview:value=>value,supersededLocalTitleKeys:()=>[],supersededTitleSettled:()=>false,clearMusicNoteTitleDraft:()=>{}}, getFavoriteSunoLinks:s=>s.sunoLinks,
+      isMusicNoteTitleDraftHeld:()=>false,holdMusicNoteTitleDraft:()=>{},releaseMusicNoteTitleDraftHold:()=>{},favoritesStore:{getFavorites:()=>[song],getConfirmedMusicNoteTitleRow:()=>null,rememberConfirmedMusicNoteTitle:()=>{},applyRemoteMusicNoteTitlePreview:value=>value,supersededLocalTitleKeys:()=>[],supersededTitleSettled:()=>false,clearMusicNoteTitleDraft:()=>{}}, getFavoriteSunoLinks:s=>s.sunoLinks,
       getFavoriteSunoMainIndex:s=>s.mainSunoIndex, isConnectedFavoriteSunoLink:()=>true,
       buildFavoriteSunoMainSelectionUpdates:(_s,i)=>({mainSunoIndex:i}),
       queueFavoriteDetailPatch:()=>{calls.push('admission');return admission;},
@@ -1076,7 +1076,7 @@ test('reopen after a lost ordinary ACK of a split draft applies the observed eff
     normalizeFavoritePromptForDisplay: String, normalizeFavoriteLyricsForDisplay: String,
     setSelectedSong: (value) => selected.push(value), setIsFavoriteDetailOpening: noop, setFavoriteDetailSaveStatus: noop,
     rememberMusicNoteMediaPreview: noop, syncFavoriteSunoCardMedia: noop, patchMusicNoteDetailCache: noop, closeSelectedSong: noop,
-    isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, applyRemoteMusicNoteTitlePreview: value => value, supersededLocalTitleKeys: () => [], supersededTitleSettled: () => false, clearMusicNoteTitleDraft: noop },
+    isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, favoritesStore: { getFavorites: () => [song], getMusicNoteTitleSource: value => value, rememberConfirmedMusicNoteTitle: () => {}, getConfirmedMusicNoteTitleRow: () => null, applyRemoteMusicNoteTitlePreview: value => value, supersededLocalTitleKeys: () => [], supersededTitleSettled: () => false, clearMusicNoteTitleDraft: noop },
   });
   await exports.openFavoriteDetail(song);
   assert.deepEqual(toasts.filter((message) => message.includes('저장 결과를 확인하지 못했습니다')), [], toasts.join('|'));

@@ -1,11 +1,25 @@
 import { useState, useEffect } from 'react';
 import { isMusicNoteItemRemoved } from '../lib/musicNoteSavedState';
 import { getMusicNoteDetailSourceVersion } from '../lib/musicNoteDetailCache';
+import { readKnownMusicNoteTitleRevision } from '../lib/musicNoteTitleRevision';
 
 const musicNoteTitleFields = ['title', 'koreanTitle', 'englishTitle', 'displayGenre'] as const;
 
 export const hasMusicNoteTitlePatch = (updates: Record<string, unknown>) =>
   musicNoteTitleFields.some(key => Object.hasOwn(updates, key));
+
+const signatureKeys = ['title', 'koreanTitle', 'englishTitle'] as const;
+const titleSignature = (song: any) => JSON.stringify(signatureKeys.map(key => (typeof song?.[key] === 'string' ? song[key] : '')));
+
+// Provably older: a lower approved title revision, or (revisions equal or unknown) an earlier write time.
+// Missing evidence on either side is never "older".
+export const isOlderMusicNoteTitleRow = (row: any, reference: any): boolean => {
+  const revision = readKnownMusicNoteTitleRevision(row);
+  const referenceRevision = readKnownMusicNoteTitleRevision(reference);
+  if (revision !== undefined && referenceRevision !== undefined && revision !== referenceRevision) return revision < referenceRevision;
+  const version = getMusicNoteDetailSourceVersion(row);
+  return version > 0 && version < getMusicNoteDetailSourceVersion(reference);
+};
 
 const getRecentGenerationSyncKey = (song: any): string => {
   if (!song || typeof song !== 'object') return '';
@@ -42,6 +56,9 @@ class FavoritesStore {
   // Another device's unconfirmed title edit, kept apart from the local draft so display and storage never mix.
   private remoteTitlePreviews = new Map<string, RemoteTitlePreview>();
   private titleDraftSources = new WeakMap<object, any>();
+  // #1604: a title the detail loaded from the song's own document, newer than the list row it was opened from.
+  // It replaces exactly that older row title; any other value or a newer row is shown as it is. Display only.
+  private confirmedTitles = new Map<string, { listed: string; patch: Record<string, string>; reference: Record<string, unknown> }>();
 
   // The existing IndexedDB draft owns durability. Keep the list presentation
   // separate from the source row used for detail hydration and draft pruning.
@@ -54,7 +71,40 @@ class FavoritesStore {
       this.titleDraftUid = uid;
       this.titleDrafts.clear();
       this.remoteTitlePreviews.clear();
+      this.confirmedTitles.clear();
     }
+  }
+
+  rememberConfirmedMusicNoteTitle(uid: string, sourceId: string, listed: any, detail: any) {
+    if (!uid || !sourceId || !listed || !detail || titleSignature(listed) === titleSignature(detail)) return;
+    // A row that knows an approved revision the detail cannot name is not proven older.
+    if (readKnownMusicNoteTitleRevision(listed) !== undefined && readKnownMusicNoteTitleRevision(detail) === undefined) return;
+    if (!isOlderMusicNoteTitleRow(listed, detail)) return;
+    const patch: Record<string, string> = {};
+    for (const key of musicNoteTitleFields) {
+      if (typeof detail[key] === 'string') patch[key] = detail[key];
+    }
+    this.ensureTitleUid(uid);
+    this.confirmedTitles.set(sourceId, {
+      listed: titleSignature(listed),
+      patch,
+      reference: { titleRevision: detail.titleRevision, updatedAtMs: getMusicNoteDetailSourceVersion(detail) },
+    });
+    this.setFavorites(this.favorites);
+  }
+
+  private applyConfirmedMusicNoteTitle(sourceId: string, source: any) {
+    const confirmed = this.confirmedTitles.get(sourceId);
+    if (!confirmed || titleSignature(source) !== confirmed.listed || !isOlderMusicNoteTitleRow(source, confirmed.reference)) return source;
+    const revision = readKnownMusicNoteTitleRevision(confirmed.reference);
+    return { ...source, ...confirmed.patch, ...(revision === undefined ? {} : { titleRevision: revision }) };
+  }
+
+  // This device's list row without any unsaved edit: what other writers have made of the song.
+  getConfirmedMusicNoteTitleRow(sourceId: string) {
+    const row = this.favorites.find(song => String(song?.firestoreId || song?.id || '').trim() === sourceId);
+    const source = this.getMusicNoteTitleSource(row);
+    return source ? this.applyConfirmedMusicNoteTitle(sourceId, source) : null;
   }
 
   rememberMusicNoteTitleDraft(uid: string, sourceId: string, version: number, updates: Record<string, unknown>) {
@@ -237,10 +287,10 @@ class FavoritesStore {
     const draft = this.titleDrafts.get(sourceId);
     // An own draft ends as soon as a canonical row newer than it arrives (existing rule, unchanged).
     const localPatch: Record<string, string> = draft && getMusicNoteDetailSourceVersion(source) <= draft.version ? draft.patch : {};
-    const patch = { ...localPatch, ...(this.shownRemoteTitlePatch(sourceId, source) || {}) };
-    if (!hasKeys(patch)) return source;
-    if (Object.entries(patch).every(([field, value]) => source[field] === value)) return source;
-    const visible = { ...source, ...patch };
+    const base = this.applyConfirmedMusicNoteTitle(sourceId, source);
+    const patch = { ...localPatch, ...(this.shownRemoteTitlePatch(sourceId, base) || {}) };
+    if (base === source && Object.entries(patch).every(([field, value]) => source[field] === value)) return source;
+    const visible = { ...base, ...patch };
     this.titleDraftSources.set(visible, source);
     return visible;
   }

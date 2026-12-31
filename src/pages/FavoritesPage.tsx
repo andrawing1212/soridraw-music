@@ -100,7 +100,7 @@ import { twMerge } from 'tailwind-merge';
 import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
-import { favoritesStore, hasMusicNoteTitlePatch } from '../hooks/useFavoritesStore';
+import { favoritesStore, hasMusicNoteTitlePatch, isOlderMusicNoteTitleRow } from '../hooks/useFavoritesStore';
 import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, capProvenInflatedMusicNoteTitleRevision, resolveHydratedMusicNoteTitleRevision, rememberProvenInflatedMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
 import {
   getExploreMusicNotePublicationState,
@@ -1994,10 +1994,17 @@ export default function FavoritesPage({
 
     const titleKeys = ['title', 'displayGenre', 'koreanTitle', 'englishTitle'];
     if (titleKeys.some((key) => key in next)) {
+      // #1604: another device may have saved this song after the detail was opened. Against that newer
+      // title, typing the opening value back is a real edit and must not be dropped.
+      const row = favoritesStore.getConfirmedMusicNoteTitleRow(songId);
+      const titleBaseline: Record<string, any> = row && isOlderMusicNoteTitleRow(baseline, row)
+        ? { ...baseline, ...Object.fromEntries(titleKeys.filter((key) => typeof row[key] === 'string').map((key) => [key, row[key]])) }
+        : baseline;
+      const projectedTitle = mergeMusicNoteDetailDraft(titleBaseline, updates);
       const titleSame = (
-        cleanEditableTitleGenre(getEditableFavoriteTitleGenre(projected)) === cleanEditableTitleGenre(getEditableFavoriteTitleGenre(baseline)) &&
-        cleanTitlePart(getNormalizedTitles(projected).korean) === cleanTitlePart(getNormalizedTitles(baseline).korean) &&
-        cleanTitlePart(getNormalizedTitles(projected).english) === cleanTitlePart(getNormalizedTitles(baseline).english)
+        cleanEditableTitleGenre(getEditableFavoriteTitleGenre(projectedTitle)) === cleanEditableTitleGenre(getEditableFavoriteTitleGenre(titleBaseline)) &&
+        cleanTitlePart(getNormalizedTitles(projectedTitle).korean) === cleanTitlePart(getNormalizedTitles(titleBaseline).korean) &&
+        cleanTitlePart(getNormalizedTitles(projectedTitle).english) === cleanTitlePart(getNormalizedTitles(titleBaseline).english)
       );
       if (titleSame) titleKeys.forEach((key) => delete next[key]);
     }
@@ -8793,7 +8800,8 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
     setIsFavoriteDetailOpening(true);
 
     try {
-      let hydrated = await hydrateCatalogFavorite(favoritesStore.getMusicNoteTitleSource(song));
+      const listed = favoritesStore.getMusicNoteTitleSource(song);
+      let hydrated = await hydrateCatalogFavorite(listed);
       if (!isCurrentRequest()) return;
       let nextSong = hydrated;
       const sourceId = getFavoriteDocumentId(hydrated || song);
@@ -9019,6 +9027,12 @@ ${normalizeFavoritePromptForDisplay(song.prompt || '')}
       popupOpenedSongIdRef.current = null;
       activeFavoriteEditorSongIdRef.current = null;
       favoriteEditorReadySongIdRef.current = null;
+      // #1604: the document this detail just showed is newer than the list row. The list keeps showing
+      // that title, so discarding an edit can never bring the older row title back.
+      if (user?.uid && sourceId && !isMusicNoteSharedView && !isSharedMusicNoteItem(hydrated)
+        && hydrated !== listed && hydrated?.__catalogSummary !== true) {
+        favoritesStore.rememberConfirmedMusicNoteTitle(user.uid, sourceId, listed, hydrated);
+      }
       nextSong = favoritesStore.applyRemoteMusicNoteTitlePreview(nextSong);
       setSelectedSong({ ...nextSong });
       // app353 — opening Detail proves the exact row already has this media. The list

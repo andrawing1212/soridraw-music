@@ -65,6 +65,7 @@ test('Music Note sync fences stale responses for manual and background reads', a
     isValidSnapshot: () => true,
     applyMusicNoteMediaOverlaysToSnapshot: (_uid, snapshot) => snapshot,
     releaseRevivedMusicNoteRemovals: async () => {},
+    noteServerMusicNoteCovers: () => {},
     writeCatalogSnapshotToLocalCache: () => assert.fail('manual check must not replace the durable Catalog'),
     fetch: async (url, init) => {
       calls.push({ url, init });
@@ -568,6 +569,7 @@ test('committed folder changes publish exact Catalog rows with PREVIEW retry pat
     readRemoteCatalogSnapshot: async () => { remoteReads.push(1); local = { ...local, revision: 20 }; return local; },
     publishRemoteCatalogDelta: async (_uid, body) => { published.push(body); return replies.shift(); },
     writeCatalogSnapshotToLocalCache: async (_k, _u, snap) => { local = snap; },
+    noteServerMusicNoteCovers: () => {},
   };
   runInNewContext(`${transpile(titleEvidence + consts + delta + queue)}
     this.schedule = scheduleCatalogSnapshotPublishIfDirty;
@@ -659,6 +661,7 @@ test('committed Music Note Catalog pending intent survives reload until server A
         return { revision: body.revision, itemCount: body.nextItemCount };
       },
       writeCatalogSnapshotToLocalCache: async (_kind, _uid, snapshot) => { local = snapshot; },
+      noteServerMusicNoteCovers: () => {},
     };
     runInNewContext(`${transpile(titleEvidence + state + delta + queue)}
       this.schedule = scheduleCatalogSnapshotPublishIfDirty;
@@ -796,6 +799,7 @@ test('committed Catalog intent survives Worker failure and settles on an old-Wor
       return { revision: body.revision, itemCount: body.nextItemCount, duplicate: false };
     },
     writeCatalogSnapshotToLocalCache: async (_kind, _uid, snapshot) => { local = snapshot; },
+    noteServerMusicNoteCovers: () => {},
   };
   runInNewContext(`${transpile(titleEvidence + state + delta + queue)}
     this.schedule = scheduleCatalogSnapshotPublishIfDirty;

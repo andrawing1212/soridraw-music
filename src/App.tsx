@@ -13463,6 +13463,9 @@ const toggleCycleVariantSelection = (
         // The list title comes from the Catalog; publish the committed title now
         // instead of waiting for a page exit that a closed tab never reaches.
         titleCatalogChanged: Boolean(currentFavorite) && hasMusicNoteTitleRevisionKeys(updates),
+        // Same for the list cover: without this it only rides the whole-list page-exit publish.
+        mediaCatalogChanged: Boolean(currentFavorite)
+          && ['sunoShareUrl', 'sunoCoverUrl', 'sunoLinks'].some((key) => Object.prototype.hasOwnProperty.call(updates, key)),
         inflatedTitleRevision: readProvenInflatedMusicNoteTitleRevision(user?.uid || '', id),
         // Only an exact, canonical-confirmed swatch edit stages a Catalog
         // color upsert. Keep the existing 'update' RTDB operation unchanged.

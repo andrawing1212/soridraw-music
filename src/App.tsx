@@ -3183,6 +3183,7 @@ function HistoryRouteWrapper({
   refreshFavoritesFromServerFirstPage,
   toggleFavorite,
   updateFavorite,
+  settlePendingStudioHeartSave,
   clearAllFavorites,
   unlockAllFavorites,
   lockAllFavorites,
@@ -3224,6 +3225,7 @@ function HistoryRouteWrapper({
       showMusicApiGeneration={showMusicApiGeneration}
       toggleFavorite={toggleFavorite}
       updateFavorite={updateFavorite}
+      settlePendingStudioHeartSave={settlePendingStudioHeartSave}
       clearAllFavorites={clearAllFavorites}
       unlockAllFavorites={unlockAllFavorites}
       lockAllFavorites={lockAllFavorites}
@@ -6039,6 +6041,7 @@ function App() {
   const studioHeartIntentTimersRef = useRef<Map<string, number>>(new Map());
   // Serialize writes for the SAME favorite only. Ten different songs still settle independently.
   const studioHeartCommitInFlightRef = useRef<Set<string>>(new Set());
+  const studioHeartCommitWaitRef = useRef<Map<string, Promise<void>>>(new Map());
   const studioHeartConflictRecheckOnceRef = useRef<Set<string>>(new Set());
   // Account-scoped, in-memory last SERVER-ACCEPTED unsettled click per exact song.
   // Cleared when its durable RTDB slot is removed; never stored as canonical.
@@ -11994,6 +11997,8 @@ const toggleCycleVariantSelection = (
 
     const favoriteDeleteId = (song as any)?.favoriteFirestoreId || (song as any)?.firestoreId || (song as any)?.id;
     const forceDeleteFavoriteById = Boolean((song as any)?.__forceDeleteFavoriteById);
+    // 뮤직노트의 하트 해제·삭제(Studio 정산·하트 호출이 아닌 경로)도 대기 중인 첫 저장을 먼저 끝낸 뒤 처리한다.
+    if (!options?.trustedRecentStudio) await settleStudioHeartSaveBeforeNoteWrite(String(favoriteDeleteId || ''));
     const songIdentityKey = buildFavoriteIdentityKey(song);
     // Capture the legacy recent-song identity before ensureLiveSoridrawSongId can
     // assign a new local UUID. Old recent songs must resolve to the same favorite
@@ -12636,6 +12641,8 @@ const toggleCycleVariantSelection = (
     }
 
     studioHeartCommitInFlightRef.current.add(safeDocumentId);
+    let releaseCommitWait = () => {};
+    studioHeartCommitWaitRef.current.set(safeDocumentId, new Promise<void>((resolve) => { releaseCommitWait = resolve; }));
     let handoffClaim: Awaited<ReturnType<typeof claimStudioHeartHandoff>> = null;
     let handoffSettled = false;
     try {
@@ -12773,6 +12780,7 @@ const toggleCycleVariantSelection = (
           .catch(() => {});
       }
       studioHeartCommitInFlightRef.current.delete(safeDocumentId);
+      releaseCommitWait();
       const latest = readStudioHeartPendingIntent(uid, safeDocumentId);
       if (latest && latest.updatedAtMs !== intent.updatedAtMs
         && !studioHeartIntentTimersRef.current.has(safeDocumentId)) {
@@ -13165,6 +13173,21 @@ const toggleCycleVariantSelection = (
     };
   }, [user?.uid]);
 
+  // 새로 하트 저장(또는 해제 후 재저장)한 곡은 30초 정산 전까지 서버에 활성 문서가 없다. Rules 는 없는 문서의 수정·읽기를 거절하고,
+  // 비활성 문서를 먼저 고치면 뒤늦은 정산이 옛 값으로 덮는다. 뮤직노트에서 그 곡을 쓰기 전에 그 곡의 저장만 먼저 끝낸다.
+  // 편집하지 않는 곡은 30초 계약 그대로다. 오프라인·실패면 아무것도 확정하지 않고 기존 실패·재시도 경로를 따른다.
+  const settleStudioHeartSaveBeforeNoteWrite = async (documentId: string) => {
+    const uid = String(user?.uid || '').trim();
+    const safeDocumentId = String(documentId || '').trim();
+    const needsSave = () => {
+      const intent = readStudioHeartPendingIntent(uid, safeDocumentId);
+      return Boolean(intent && intent.desiredSaved && !intent.baselineSaved);
+    };
+    if (!uid || !safeDocumentId || !needsSave() || navigator.onLine === false) return;
+    await studioHeartCommitWaitRef.current.get(safeDocumentId);
+    if (needsSave()) await flushStudioHeartPendingIntent(safeDocumentId);
+  };
+
   // titleRevisionBaseArg: 제목 편집을 시작한 시점의 서버 titleRevision(임시본이 기억). 제목 키가 바뀌는 저장은
   // 이 값 + 1 을 같은 쓰기에 실어 보내고, Rules 가 저장된 revision 과 원자적으로 비교한다(W1, 추가 읽기 없음).
   // 값이 없으면 문서에서 확인된 revision → 없으면 서버 문서 1회 읽기(알 수 없을 때만).
@@ -13175,6 +13198,7 @@ const toggleCycleVariantSelection = (
       && String(sourceForTitleEdit.uid || sourceForTitleEdit.ownerUid || '').trim()===user.uid
       ? sourceForTitleEdit : null;
     if (sourceForTitleEdit && !source) throw new Error('music-note-title-source-mismatch');
+    await settleStudioHeartSaveBeforeNoteWrite(safeFavoriteDocumentId);
     const currentFavorite = source || favoritesStore.getFavorites().find((favorite) => (
       String(favorite?.firestoreId || favorite?.id || '').trim() === safeFavoriteDocumentId
     ));
@@ -13332,6 +13356,7 @@ const toggleCycleVariantSelection = (
         sanitizedUpdates = sanitizeForFirestore({ ...sanitizedUpdates, [MUSIC_NOTE_TITLE_REVISION_FIELD]: titleRevisionBase + 1 });
       }
       const syncItem = sanitizeForFirestore({ ...(currentFavorite || {}), ...sanitizedUpdates, id, firestoreId: id, ...(isTrashMove ? { __musicNoteTrashSync: true } : {}) });
+      delete (syncItem as any).__studioHeartPendingLocal; // 화면 전용 표시는 다른 기기로 보내지 않는다.
       // A new lyric version must not overwrite a version saved by another device.
       // Only this explicit lyric action uses an exact-document transaction.
       const writeFavorite = lyricExpectedFingerprint !== undefined && MUSIC_NOTE_FENCE_ENABLED
@@ -22282,6 +22307,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                               refreshFavoritesFromServerFirstPage={refreshFavoritesFromServerFirstPage}
                               toggleFavorite={toggleFavorite}
                               updateFavorite={updateFavorite}
+                              settlePendingStudioHeartSave={settleStudioHeartSaveBeforeNoteWrite}
                               clearAllFavorites={clearAllFavorites}
                               unlockAllFavorites={unlockAllFavorites}
                               lockAllFavorites={lockAllFavorites}
@@ -23898,6 +23924,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                       refreshFavoritesFromServerFirstPage={refreshFavoritesFromServerFirstPage}
                       toggleFavorite={toggleFavorite}
                       updateFavorite={updateFavorite}
+                      settlePendingStudioHeartSave={settleStudioHeartSaveBeforeNoteWrite}
                       clearAllFavorites={clearAllFavorites}
                       unlockAllFavorites={unlockAllFavorites}
                       lockAllFavorites={lockAllFavorites}
@@ -23920,6 +23947,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                     refreshFavoritesFromServerFirstPage={refreshFavoritesFromServerFirstPage}
                     toggleFavorite={toggleFavorite}
                     updateFavorite={updateFavorite}
+                    settlePendingStudioHeartSave={settleStudioHeartSaveBeforeNoteWrite}
                     clearAllFavorites={clearAllFavorites}
                     unlockAllFavorites={unlockAllFavorites}
                     lockAllFavorites={lockAllFavorites}

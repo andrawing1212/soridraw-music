@@ -86,6 +86,10 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 .suno-loading-controls i:first-child::after { content:''; margin-left:2px; border-left:9px solid #242426; border-block:6px solid transparent; }
 .suno-loading-controls i:last-child { flex:1; height:4px; border-radius:2px; background:currentColor; }
 .suno-loading-note { bottom:var(--controls-y); font-size:12px; }
+/* Opacity only: the frame keeps its box and still takes input while fading. */
+.explore-suno .suno-frame iframe { opacity:0; transition:opacity 140ms ease-out; }
+.explore-suno .suno-frame iframe.suno-ready { opacity:1; }
+@media (prefers-reduced-motion:reduce) { .explore-suno .suno-frame iframe { transition:none; } }
 /* APP516 compact presentation, with the same official iframe element retained
    using its native hidden attribute. No resize/position trick or playback command. */
 .explore-suno .suno-frame[hidden] { display:none; }

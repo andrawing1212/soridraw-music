@@ -243,6 +243,20 @@ html[data-soridraw-theme="studio-black"] body #root .soridraw-app-root .soridraw
 .soridraw-explore-curation-manage-button-307{width:40px;padding:0;justify-content:center}
 }
 
+/* #1604 — 검색 닫기(X)가 화면 밖으로 밀리지 않게: 남은 부모 폭 안에서만 검색창을 줄인다.
+   설명문이 있는 넓은 화면은 왼쪽이 먼저 줄고(기존 모양 유지), 좁은 화면은 다음 줄로 내린다. */
+.soridraw-explore-head>div:first-child{flex-shrink:100}
+.soridraw-explore-head-actions-307,.soridraw-explore-head-actions-307>.soridraw-explore-search,.soridraw-explore-search form{min-width:0}
+.soridraw-explore-search form{max-width:100%}
+.soridraw-explore-curation-manage-button-307,.soridraw-explore-search>button,.soridraw-explore-search form>svg,.soridraw-explore-search form button{flex:none}
+@media (max-width:720px){
+.soridraw-explore-head{flex-wrap:wrap;gap:10px 14px}
+.soridraw-explore-head-actions-307{margin-left:auto;max-width:100%}
+}
+@media (max-width:360px){
+.soridraw-explore-search form{width:72vw}
+}
+
 /* app329 — own Music Note publication source picker parity */
 .soridraw-explore-publication-track-picker { margin: 18px 0 20px; }
 .soridraw-explore-publication-track-picker-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; padding:0 2px; }

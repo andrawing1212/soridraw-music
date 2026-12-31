@@ -19,7 +19,8 @@ const sameTitles = (left: any, right: any): boolean => (
 export const createMusicNoteCatalogRepair = (deps: {
   readCatalogRows: (uid: string) => Promise<any[] | null>;
   readCanonical: (id: string) => Promise<any | null>;
-  publish: (uid: string, rows: any[]) => void;
+  // listedIds: rows the Catalog already had; only their title is being repaired.
+  publish: (uid: string, rows: any[], listedIds: string[]) => void;
 }) => {
   const checked = new Set<string>();
   const removalCounts = new Map<string, number>();
@@ -66,7 +67,7 @@ export const createMusicNoteCatalogRepair = (deps: {
       next.updatedAtMs = Math.max(Number(listed.updatedAtMs || 0), Number(canonical.updatedAtMs || 0));
       return next;
     }))).filter((row: any) => row && removalCounts.get(rowId(row)) === removalsBefore.get(rowId(row))) as any[];
-    if (repaired.length) deps.publish(uid, repaired);
+    if (repaired.length) deps.publish(uid, repaired, repaired.map(rowId).filter((id) => catalogById.has(id)));
     return repaired;
   };
 

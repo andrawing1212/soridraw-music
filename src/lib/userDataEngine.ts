@@ -49,7 +49,8 @@ type CatalogPublishOptions = {
   // The proven-too-high title revision that same committed row replaces.
   confirmedInflatedTitleRevision?: number;
   // #1604: rows proven by a server read; no write marked the list dirty.
-  canonicalRead?: boolean;
+  // "title:<id>" repairs only the title of a listed row, "insert:<id>" adds one.
+  canonicalRead?: string[];
 };
 
 type CatalogDelta = {
@@ -181,6 +182,7 @@ type CatalogPendingPublish519 = {
   confirmedFolders?: string[];
   // `${proven inflated title revision}:${id}`
   confirmedInflated?: string[];
+  canonicalRead?: string[];
 };
 const catalogPendingPublishes = new Map<string, CatalogPendingPublish519>();
 // app519: Keep only compact Catalog summaries/tombstones so a committed
@@ -236,6 +238,8 @@ const restoreCatalogPending519 = (kind: SoridrawCatalogKind, uid: string): Catal
       confirmedFolders: (Array.isArray(stored.confirmedFolders) ? stored.confirmedFolders : [])
         .filter((entry: unknown) => typeof entry === 'string'),
       confirmedInflated: (Array.isArray(stored.confirmedInflated) ? stored.confirmedInflated : [])
+        .filter((entry: unknown) => typeof entry === 'string'),
+      canonicalRead: (Array.isArray(stored.canonicalRead) ? stored.canonicalRead : [])
         .filter((entry: unknown) => typeof entry === 'string'),
     };
     catalogPendingPublishes.set(key, pending);
@@ -1070,6 +1074,20 @@ const resolveMusicNoteCatalogRow = (
   return next;
 };
 
+// A server read proves the title, not the rest of this device's copy of the row:
+// every other field stays whatever the newest Catalog row says.
+const applyCanonicalTitle = (prior: any, repaired: any): any => {
+  if (Number(prior.titleRevision || 0) > Number(repaired.titleRevision || 0)) return prior;
+  const next = { ...prior };
+  for (const key of [MUSIC_NOTE_TITLE_REVISION_FIELD, ...MUSIC_NOTE_TITLE_REVISION_KEYS]) {
+    if (key === 'displayGenre') continue;
+    if (key in repaired) next[key] = repaired[key];
+    else delete next[key];
+  }
+  next.updatedAtMs = Math.max(Number(prior.updatedAtMs || 0), Number(repaired.updatedAtMs || 0));
+  return next;
+};
+
 const buildCatalogDelta = (
   kind: SoridrawCatalogKind,
   previous: SoridrawCatalogSnapshot,
@@ -1079,6 +1097,7 @@ const buildCatalogDelta = (
   confirmedChangedIds: string[] = [],
   confirmedFolders: string[] = [],
   confirmedInflated: string[] = [],
+  canonicalRead: string[] = [],
 ): { delta: CatalogDelta; nextSnapshot: SoridrawCatalogSnapshot } | null => {
   const projectedItems = normalizeCatalogItems(kind, sourceItems);
   if (projectedItems.length > CATALOG_MAX_ITEMS) return null;
@@ -1092,7 +1111,11 @@ const buildCatalogDelta = (
   for (const projected of projectedItems) {
     const id = String(projected.id);
     const prior = previousById.get(id);
-    const item = kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id), committedFolderStamps(confirmedFolders, id), [], confirmedInflated) : projected;
+    const titleOnly = canonicalRead.includes(`title:${id}`);
+    // The listed row this repair was for is gone: another device removed it.
+    if (titleOnly && !prior) continue;
+    const item = prior && (titleOnly || canonicalRead.includes(`insert:${id}`)) ? applyCanonicalTitle(prior, projected)
+      : kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id), committedFolderStamps(confirmedFolders, id), [], confirmedInflated) : projected;
     // A successful exact-item canonical mutation must not vanish because
     // local IndexedDB already had the same row while shared R2 missed it.
     if (!prior || stableItemHash(prior) !== stableItemHash(item) || confirmed.has(id)) {
@@ -1216,6 +1239,7 @@ const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => 
     pending.confirmedChangedIds || [],
     pending.confirmedFolders || [],
     pending.confirmedInflated || [],
+    pending.canonicalRead || [],
   );
   if (!built) {
     console.warn(`[userDataEngine] ${kind} catalog delta deferred: change set is not safely representable.`);
@@ -1314,7 +1338,7 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   options: CatalogPublishOptions = {},
 ): void => {
   if (!uid || !Array.isArray(sourceItems) || !isPreviewCatalogEnabled()) return;
-  const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind) || (options.canonicalRead ? 1 : 0);
+  const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind) || (options.canonicalRead?.length ? 1 : 0);
   if (dirtyRevision <= 0) return;
   const key = catalogKey(kind, uid);
   const previous = restoreCatalogPending519(kind, uid);
@@ -1339,12 +1363,22 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   if (options.confirmedInflatedTitleRevision !== undefined) {
     for (const id of incomingConfirmed) inflated.add(`${options.confirmedInflatedTitleRevision}:${id}`);
   }
+  const canonicalRead = new Set<string>(previous?.canonicalRead || []);
+  for (const entry of options.canonicalRead || []) {
+    // A row already waiting from a real write stays a full row.
+    if (!byId.has(entry.slice(entry.indexOf(':') + 1))) canonicalRead.add(entry);
+  }
+  // A committed write of the same row supersedes the repair; a list write does not.
+  if (!options.canonicalRead) {
+    for (const id of incomingConfirmed) { canonicalRead.delete(`title:${id}`); canonicalRead.delete(`insert:${id}`); }
+  }
   for (const item of normalizedIncoming) {
     const id = String(item.id);
     // A later list write must not replace a newer row still waiting to publish.
     const written = incomingConfirmed.has(id) ? options.confirmedFolderStamps || [] : [];
-    byId.set(id, kind === 'musicNote'
-      ? resolveMusicNoteCatalogRow(byId.get(id), item, incomingConfirmed.has(id), written,
+    const waiting = byId.get(id);
+    byId.set(id, options.canonicalRead && waiting ? applyCanonicalTitle(waiting, item) : kind === 'musicNote'
+      ? resolveMusicNoteCatalogRow(waiting, item, incomingConfirmed.has(id), written,
         committedFolderStamps([...folders], id).filter((stamp) => !written.includes(stamp)), [...inflated])
       : item);
     for (const stamp of written) folders.add(`${stamp}:${id}`);
@@ -1366,6 +1400,7 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     confirmedChangedIds: [...confirmed].filter((id) => byId.has(id)),
     confirmedFolders: [...folders].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
     confirmedInflated: [...inflated].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
+    canonicalRead: [...canonicalRead].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
   };
   catalogPendingPublishes.set(key, pending);
   if (!persistCatalogPending519(pending)) {
@@ -1380,10 +1415,11 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
 };
 
 // #1604: publish exact rows a server read proved; same queue as a committed save.
-export const publishCanonicalMusicNoteCatalogRows = (uid: string, rows: any[]): void => {
+export const publishCanonicalMusicNoteCatalogRows = (uid: string, rows: any[], listedIds: string[] = []): void => {
+  const ids = rows.map((row) => String(row?.firestoreId || row?.id || '').trim());
   scheduleCatalogSnapshotPublishIfDirty('musicNote', uid, rows, {
-    canonicalRead: true,
-    confirmedChangedIds: rows.map((row) => String(row?.firestoreId || row?.id || '').trim()),
+    canonicalRead: ids.map((id) => `${listedIds.includes(id) ? 'title' : 'insert'}:${id}`),
+    confirmedChangedIds: ids,
   });
 };
 

@@ -10,5 +10,5 @@ export const repairMusicNoteCatalogRows = createMusicNoteCatalogRepair({
     const snapshot = await getDocFromServer(doc(db, 'favorites', id));
     return snapshot.exists() ? snapshot.data() : null;
   },
-  publish: (uid, rows) => publishCanonicalMusicNoteCatalogRows(uid, rows),
+  publish: publishCanonicalMusicNoteCatalogRows,
 });

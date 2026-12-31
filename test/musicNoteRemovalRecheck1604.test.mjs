@@ -192,9 +192,11 @@ const repairClient = (server, canonical) => {
     musicNoteSavedState: savedState, musicNoteTitleRevision: titleRevision,
   });
   const repair = createMusicNoteCatalogRepair({
-    readCatalogRows: async () => (await client.load())?.items ?? null,
+    // Like the app: the device's own copy, no network.
+    readCatalogRows: async () => (await client.engine.readCatalogSnapshotFromLocalCache('musicNote', UID)
+      ?? await client.load())?.items ?? null,
     readCanonical: async (id) => { reads.push(id); return canonical.get(id) ?? null; },
-    publish: (uid, rows) => client.engine.publishCanonicalMusicNoteCatalogRows(uid, rows),
+    publish: (...args) => client.engine.publishCanonicalMusicNoteCatalogRows(...args),
   });
   const removed = (ids) => {
     repair.noteRemoved?.(ids);
@@ -283,4 +285,40 @@ test('the app reports every removal path to the list repair', () => {
   assert.match(app, /safeIds\.forEach\(\(id\) => tombstones\.add\(id\)\);\s+noteMusicNoteRemoval\(uid, safeIds\);/);
   assert.match(app, /if \(isTrashSignal\) noteMusicNoteRemoval\(uid, exactDocumentIds\);/);
   assert.match(app, /if \(isTrashMove\) \{\s+if \(user\?\.uid\) noteMusicNoteRemoval\(user\.uid, \[id\]\);/);
+});
+
+// The device's Catalog copy is behind: another device changed the same row since.
+const behindDevice = async (change) => {
+  const server = fakeCatalogServer([row('a', { title: 'old title', color: 'red', isLocked: false })]);
+  const device = repairClient(server, new Map([['a', row('a', { title: 'new title', titleRevision: 2 })]]));
+  await device.load();
+  const other = createClient(server);
+  await other.load();
+  change(other);
+  await other.flush();
+  await device.repair([row('a', { title: 'new title' })]);
+  await device.flush(); // 409: the Catalog moved, so it is read again
+  await device.flush();
+  return server;
+};
+
+test('a title repair from a behind device keeps the other fields another device changed', async () => {
+  const server = await behindDevice((other) => other.stage(
+    [row('a', { title: 'old title', color: 'blue', isLocked: true, updatedAtMs: 50 })], { confirmedChangedIds: ['a'] },
+  ));
+  assert.equal(server.items.get('a').title, 'new title');
+  assert.equal(server.items.get('a').color, 'blue');
+  assert.equal(server.items.get('a').isLocked, true);
+});
+
+test('a title repair never adds back a row another device removed meanwhile', async () => {
+  const server = await behindDevice((other) => other.stage([], { deletedIds: ['a'] }));
+  assert.equal(server.items.has('a'), false);
+});
+
+test('a title repair does not replace a higher title revision published meanwhile', async () => {
+  const server = await behindDevice((other) => other.stage(
+    [row('a', { title: 'newest title', titleRevision: 3, updatedAtMs: 50 })], { confirmedChangedIds: ['a'] },
+  ));
+  assert.equal(server.items.get('a').title, 'newest title');
 });

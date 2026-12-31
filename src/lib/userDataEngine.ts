@@ -46,6 +46,8 @@ type CatalogPublishOptions = {
   confirmedChangedIds?: string[];
   // Folder stamp fields that same mutation wrote on those rows.
   confirmedFolderStamps?: string[];
+  // The proven-too-high title revision that same committed row replaces.
+  confirmedInflatedTitleRevision?: number;
 };
 
 type CatalogDelta = {
@@ -175,6 +177,8 @@ type CatalogPendingPublish519 = {
   confirmedChangedIds?: string[];
   // `${folder stamp field}:${id}` for folders a commit actually wrote.
   confirmedFolders?: string[];
+  // `${proven inflated title revision}:${id}`
+  confirmedInflated?: string[];
 };
 const catalogPendingPublishes = new Map<string, CatalogPendingPublish519>();
 // app519: Keep only compact Catalog summaries/tombstones so a committed
@@ -228,6 +232,8 @@ const restoreCatalogPending519 = (kind: SoridrawCatalogKind, uid: string): Catal
       dirtyRevision: stored.dirtyRevision,
       confirmedChangedIds: confirmedChangedIds as string[],
       confirmedFolders: (Array.isArray(stored.confirmedFolders) ? stored.confirmedFolders : [])
+        .filter((entry: unknown) => typeof entry === 'string'),
+      confirmedInflated: (Array.isArray(stored.confirmedInflated) ? stored.confirmedInflated : [])
         .filter((entry: unknown) => typeof entry === 'string'),
     };
     catalogPendingPublishes.set(key, pending);
@@ -1000,11 +1006,14 @@ const resolveMusicNoteCatalogRow = (
   trustContent: boolean,
   itemFolders: string[] = [],
   priorFolders: string[] = [],
+  inflatedTitleRevisions: string[] = [],
 ): any => {
   if (!prior) return item;
   const older = !trustContent && Number(item.updatedAtMs || 0) > 0
     && Number(prior.updatedAtMs || 0) > Number(item.updatedAtMs || 0);
-  const base = keepHigherMusicNoteTitleEvidence(prior, older ? prior : item);
+  // Only the exact revision the server disproved loses its precedence.
+  const priorInflated = trustContent && inflatedTitleRevisions.includes(`${prior.titleRevision}:${item.id}`);
+  const base = priorInflated ? item : keepHigherMusicNoteTitleEvidence(prior, older ? prior : item);
   // Folder moves keep updatedAtMs, so each folder follows its own stamp.
   let next = base;
   for (const [stamp, ...fields] of MUSIC_NOTE_FOLDER_STAMP_GROUPS) {
@@ -1031,6 +1040,7 @@ const buildCatalogDelta = (
   explicitDeletedIds: string[] = [],
   confirmedChangedIds: string[] = [],
   confirmedFolders: string[] = [],
+  confirmedInflated: string[] = [],
 ): { delta: CatalogDelta; nextSnapshot: SoridrawCatalogSnapshot } | null => {
   const projectedItems = normalizeCatalogItems(kind, sourceItems);
   if (projectedItems.length > CATALOG_MAX_ITEMS) return null;
@@ -1044,7 +1054,7 @@ const buildCatalogDelta = (
   for (const projected of projectedItems) {
     const id = String(projected.id);
     const prior = previousById.get(id);
-    const item = kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id), committedFolderStamps(confirmedFolders, id)) : projected;
+    const item = kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id), committedFolderStamps(confirmedFolders, id), [], confirmedInflated) : projected;
     // A successful exact-item canonical mutation must not vanish because
     // local IndexedDB already had the same row while shared R2 missed it.
     if (!prior || stableItemHash(prior) !== stableItemHash(item) || confirmed.has(id)) {
@@ -1167,6 +1177,7 @@ const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => 
     explicitDeletedIds,
     pending.confirmedChangedIds || [],
     pending.confirmedFolders || [],
+    pending.confirmedInflated || [],
   );
   if (!built) {
     console.warn(`[userDataEngine] ${kind} catalog delta deferred: change set is not safely representable.`);
@@ -1286,13 +1297,17 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   }
   const incomingConfirmed = new Set(options.confirmedChangedIds || []);
   const folders = new Set<string>(previous?.confirmedFolders || []);
+  const inflated = new Set<string>(previous?.confirmedInflated || []);
+  if (options.confirmedInflatedTitleRevision !== undefined) {
+    for (const id of incomingConfirmed) inflated.add(`${options.confirmedInflatedTitleRevision}:${id}`);
+  }
   for (const item of normalizedIncoming) {
     const id = String(item.id);
     // A later list write must not replace a newer row still waiting to publish.
     const written = incomingConfirmed.has(id) ? options.confirmedFolderStamps || [] : [];
     byId.set(id, kind === 'musicNote'
       ? resolveMusicNoteCatalogRow(byId.get(id), item, incomingConfirmed.has(id), written,
-        committedFolderStamps([...folders], id).filter((stamp) => !written.includes(stamp)))
+        committedFolderStamps([...folders], id).filter((stamp) => !written.includes(stamp)), [...inflated])
       : item);
     for (const stamp of written) folders.add(`${stamp}:${id}`);
     deleted.delete(id);
@@ -1312,6 +1327,7 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     dirtyRevision: Math.max(dirtyRevision, previous?.dirtyRevision || 0),
     confirmedChangedIds: [...confirmed].filter((id) => byId.has(id)),
     confirmedFolders: [...folders].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
+    confirmedInflated: [...inflated].filter((entry) => byId.has(entry.slice(entry.indexOf(':') + 1))),
   };
   catalogPendingPublishes.set(key, pending);
   if (!persistCatalogPending519(pending)) {

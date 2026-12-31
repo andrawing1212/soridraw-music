@@ -104,6 +104,17 @@ export const capProvenInflatedMusicNoteTitleRevision = (
   proof: { inflated: number; server: number } | undefined,
 ): number | undefined => (known !== undefined && proof && known === proof.inflated ? proof.server : known);
 
+// 같은 증명을 저장 경로(Catalog 게시)에도 알리는 메모리 기록. 증명된 곡의 저장이 확정되면 지운다.
+const provenInflatedTitleRevisions = new Map<string, number>();
+export const rememberProvenInflatedMusicNoteTitleRevision = (uid: string, id: string, inflated: number): void => {
+  provenInflatedTitleRevisions.set(`${uid}:${id}`, inflated);
+};
+export const readProvenInflatedMusicNoteTitleRevision = (uid: string, id: string): number | undefined =>
+  provenInflatedTitleRevisions.get(`${uid}:${id}`);
+export const forgetProvenInflatedMusicNoteTitleRevision = (uid: string, id: string): void => {
+  provenInflatedTitleRevisions.delete(`${uid}:${id}`);
+};
+
 // 상세 문서(detail)와 목록 행(song)을 합칠 때 쓸 titleRevision.
 // 실제 문서 본문은 필드가 없으면 0. 행이 더 높은 revision 을 알고 있다면 상세 본문이 낡은 것이므로 이 합성 결과에서는 값을 비워
 // (undefined) 전송 직전 서버 1회 확인 경로가 base 를 정하게 한다. 상세가 같거나 더 새로우면 상세 값을 쓴다.

@@ -101,7 +101,7 @@ import type { User } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { doc, getDoc, getDocFromServer, updateDoc, setDoc, deleteDoc, addDoc, collection, serverTimestamp, writeBatch } from '../lib/firestoreMeasured';
 import { favoritesStore, hasMusicNoteTitlePatch } from '../hooks/useFavoritesStore';
-import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, capProvenInflatedMusicNoteTitleRevision, resolveHydratedMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
+import { classifyMusicNoteTitleDenial, hasMusicNoteTitleRevisionKeys, isMusicNoteTitleRevisionDenial, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, capProvenInflatedMusicNoteTitleRevision, resolveHydratedMusicNoteTitleRevision, rememberProvenInflatedMusicNoteTitleRevision, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from '../lib/musicNoteTitleRevision';
 import {
   getExploreMusicNotePublicationState,
   getExploreMusicNotePublicationStates,
@@ -2211,6 +2211,7 @@ export default function FavoritesPage({
       // 서버 직접 읽기가 "이 기기의 revision(base)이 서버 실제값보다 높다"를 증명했다(삭제 후 재생성·서버 데이터 복원 등).
       // 같은 부풀려진 값으로 다시 base 를 잡지 않도록 서버 값을 상한으로 기억하고, 임시본은 보존해 명시적 재확정으로 푼다.
       titleRevisionProvenInflatedRef.current.set(draftConflictKey(uid, id), { inflated: baseRevision, server: readServerMusicNoteTitleRevision(server) });
+      rememberProvenInflatedMusicNoteTitleRevision(uid, id, baseRevision);
       if (auth.currentUser?.uid === uid) showFavoriteToast(directSave ? '이 곡이 서버에서 다시 만들어졌거나 복원되어 제목 버전이 맞지 않아 저장하지 않았습니다. 창을 닫고 다시 열어 서버 제목을 확인한 뒤 저장해 주세요.' : '이 곡이 서버에서 다시 만들어졌거나 복원되어 제목 버전이 맞지 않습니다. 이 기기의 제목은 임시 보관했으니 서버 제목을 확인하고 필요하면 다시 확정해 주세요.', 5200);
     } else if (auth.currentUser?.uid === uid) showFavoriteToast(directSave ? '다른 기기에서 먼저 저장된 제목이 있어 저장하지 않았습니다. 창을 닫고 다시 열어 서버 제목을 확인한 뒤 저장해 주세요.' : '다른 기기에서 먼저 저장된 제목이 있어 이 기기의 제목은 임시 보관했습니다. 서버 제목을 확인하고 필요하면 다시 확정해 주세요.', 5200);
     throw Object.assign(new Error('music-note-title-revision-conflict'), { musicNoteCanonicalWriteRejected: true });

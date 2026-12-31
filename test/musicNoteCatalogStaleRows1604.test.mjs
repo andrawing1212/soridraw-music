@@ -240,3 +240,24 @@ test('a committed folder move from a slower clock wins, also after reload and a 
   const page = read('src/pages/FavoritesPage.tsx');
   assert.equal(page.match(/folderStampsWritten: Object\.keys/g).length, 2);
 });
+
+test('a title committed over a server-disproven revision is published; other higher revisions still hold', async () => {
+  const server = fakeCatalogServer([row('a', { titleRevision: 5 }), row('b', { title: 'newer', titleRevision: 5 })]);
+  const pc = createClient(server);
+  await pc.load();
+  const commit = (id, inflatedTitleRevision) => stageCommitted(pc, {
+    domain: 'musicNote', operation: 'update', uid: UID, documentIds: [id], titleCatalogChanged: true, inflatedTitleRevision,
+    syncItem: row(id, { title: 'confirmed', titleRevision: 3, updatedAtMs: 20 }),
+  });
+  commit('a', 5);
+  commit('b', 4); // the proof names another revision
+  const reloaded = createClient(server, pc.storage);
+  assert.equal(reloaded.engine.getPendingCatalogPublishCount(UID), 1);
+  await reloaded.load();
+  await reloaded.flush();
+  assert.equal(server.items.get('a').title, 'confirmed');
+  assert.equal(server.items.get('a').titleRevision, 3);
+  assert.equal(server.items.get('b').title, 'newer');
+  assert.match(read('src/App.tsx'), /inflatedTitleRevision: readProvenInflatedMusicNoteTitleRevision\(/);
+  assert.match(read('src/pages/FavoritesPage.tsx'), /rememberProvenInflatedMusicNoteTitleRevision\(uid, id, baseRevision\)/);
+});

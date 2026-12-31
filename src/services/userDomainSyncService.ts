@@ -1257,7 +1257,9 @@ const stageCommittedMusicNoteExactItem = (
   const documentId = documentIds[0] || resultDocumentId(result);
   if (!documentId) return;
   const item = projectCatalogItemForSync('musicNote', { ...source, id: documentId, firestoreId: documentId, uid: context.uid });
-  if (item) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [item], { confirmedChangedIds: [documentId] });
+  if (item) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [item], {
+    confirmedChangedIds: [documentId], confirmedInflatedTitleRevision: context.inflatedTitleRevision,
+  });
 };
 
 addV1MutationPostSuccessHook(async (context, result) => {

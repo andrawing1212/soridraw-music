@@ -2,7 +2,7 @@ import { createMusicNoteFenceApplicationTransport, MUSIC_NOTE_FENCE_ENABLED, sav
 import { markGeminiAuditSessionAbandoned } from './services/geminiAuditLog';
 import { geminiUserErrorText } from './services/geminiUserErrorText';
 import type { MusicNoteFenceAttempt } from './lib/musicNoteGuardedDraft';
-import { hasMusicNoteTitleRevisionKeys, isMusicNoteTitleEvidenceOperation, keepHigherMusicNoteTitleEvidence, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, reconcileMusicNoteTitleEvidence, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from './lib/musicNoteTitleRevision';
+import { hasMusicNoteTitleRevisionKeys, readProvenInflatedMusicNoteTitleRevision, forgetProvenInflatedMusicNoteTitleRevision, isMusicNoteTitleEvidenceOperation, keepHigherMusicNoteTitleEvidence, readKnownMusicNoteTitleRevision, readServerMusicNoteTitleRevision, reconcileMusicNoteTitleEvidence, splitMusicNoteTitlePatch, MUSIC_NOTE_TITLE_REVISION_FIELD } from './lib/musicNoteTitleRevision';
 import LyricCueSwitch from './components/music/LyricCueSwitch';
 import LyricLanguageAddCard from './components/music/LyricLanguageAddCard';
 import { readNextSongKeywords, clearNextSongKeywords } from './lib/nextSongPendingBridge';
@@ -13421,6 +13421,7 @@ const toggleCycleVariantSelection = (
         // The list title comes from the Catalog; publish the committed title now
         // instead of waiting for a page exit that a closed tab never reaches.
         titleCatalogChanged: Boolean(currentFavorite) && hasMusicNoteTitleRevisionKeys(updates),
+        inflatedTitleRevision: readProvenInflatedMusicNoteTitleRevision(user?.uid || '', id),
         // Only an exact, canonical-confirmed swatch edit stages a Catalog
         // color upsert. Keep the existing 'update' RTDB operation unchanged.
         colorCatalogChanged: Boolean(currentFavorite)
@@ -13431,6 +13432,7 @@ const toggleCycleVariantSelection = (
         affectedCount: 1,
         syncItem,
       }, writeFavorite);
+      if(hasMusicNoteTitleRevisionKeys(updates))forgetProvenInflatedMusicNoteTitleRevision(user?.uid || '', id);
       }catch(error:any){
         // Only classify a definitive rejection at the canonical write boundary,
         // not an error in later cache/publication handling. Unknown transport

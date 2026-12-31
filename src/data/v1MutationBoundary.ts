@@ -64,6 +64,8 @@ export interface V1MutationBoundaryContext {
   colorCatalogChanged?: boolean;
   // A canonical-confirmed title edit of one exact Music Note document.
   titleCatalogChanged?: boolean;
+  // A title revision a direct server read proved higher than the document's.
+  inflatedTitleRevision?: number;
   // Folder stamp fields this committed folder mutation wrote.
   folderStampsWritten?: string[];
   // Exact, successfully committed move to Trash; no list-derived deletion.

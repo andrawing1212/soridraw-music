@@ -1,6 +1,6 @@
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { isMusicNoteItemRemoved } from './musicNoteSavedState';
-import { keepHigherMusicNoteTitleEvidence } from './musicNoteTitleRevision';
+import { keepHigherMusicNoteTitleEvidence, MUSIC_NOTE_TITLE_REVISION_FIELD, MUSIC_NOTE_TITLE_REVISION_KEYS } from './musicNoteTitleRevision';
 import { readUserProfileCache } from './userProfileCache';
 import {
   clearAdaptiveListIndexDirtyRevision,
@@ -1016,6 +1016,16 @@ const resolveMusicNoteCatalogRow = (
   const base = priorInflated ? item : keepHigherMusicNoteTitleEvidence(prior, older ? prior : item);
   // Folder moves keep updatedAtMs, so each folder follows its own stamp.
   let next = base;
+  // The title revision is clock-free: a higher one wins even on an "older" row
+  // (a folder publish stamps its row later than the canonical document).
+  if (older && Number(item.titleRevision || 0) > Number(prior.titleRevision || 0)
+    && !inflatedTitleRevisions.includes(`${item.titleRevision}:${item.id}`)) {
+    next = { ...next };
+    for (const key of [MUSIC_NOTE_TITLE_REVISION_FIELD, ...MUSIC_NOTE_TITLE_REVISION_KEYS]) {
+      if (key in item) next[key] = item[key];
+      else delete next[key];
+    }
+  }
   for (const [stamp, ...fields] of MUSIC_NOTE_FOLDER_STAMP_GROUPS) {
     const priorStamp = Number(prior[stamp] || 0);
     const itemStamp = Number(item[stamp] || 0);

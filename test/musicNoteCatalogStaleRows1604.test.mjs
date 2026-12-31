@@ -261,3 +261,17 @@ test('a title committed over a server-disproven revision is published; other hig
   assert.match(read('src/App.tsx'), /inflatedTitleRevision: readProvenInflatedMusicNoteTitleRevision\(/);
   assert.match(read('src/pages/FavoritesPage.tsx'), /rememberProvenInflatedMusicNoteTitleRevision\(uid, id, baseRevision\)/);
 });
+
+test('a higher title revision wins over a row stamped later by a folder publish', async () => {
+  const server = fakeCatalogServer([row('a', { updatedAtMs: 90, noteFolderId: 'f', noteFolderUpdatedAt: 90 }), row('b', { title: 'held', titleRevision: 3, updatedAtMs: 90 })]);
+  const pc = createClient(server);
+  await pc.load();
+  pc.stage([row('a', { title: 'new', titleRevision: 1, updatedAtMs: 20 }), row('b', { titleRevision: 2, updatedAtMs: 20 })]);
+  await pc.flush();
+  const a = server.items.get('a');
+  assert.equal(a.title, 'new');
+  assert.equal(a.titleRevision, 1);
+  assert.equal(a.noteFolderId, 'f');
+  assert.equal(a.updatedAtMs, 90);
+  assert.equal(server.items.get('b').title, 'held');
+});

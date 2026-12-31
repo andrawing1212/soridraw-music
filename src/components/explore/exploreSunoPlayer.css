@@ -71,21 +71,48 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
   .suno-toolbar { grid-area:1 / 1; }
   .suno-frame,.suno-loading,.explore-suno p { grid-area:2 / 1; }
 }
-/* Placeholder under the official frame: same art box as the embed's (and the
-   colour mask's), title beside it, dimmed play circle and gauge. */
+/* Placeholder under the official frame. It reserves the boxes where the embed
+   draws its art, title, play circle and gauge (measured per frame width), dimmed
+   and inert: no times, logo or controls. --gap is art to text; --time-end is what
+   the embed keeps right of its end time (more once its logo shares the row). */
 .suno-loading {
-  --art-x:8px; --art-y:8px; --art:84px; --title-y:14px; --controls-y:10px;
+  --art-x:8px; --art-y:8px; --art:84px; --gap:8px; --title-y:9px; --play-y:40px; --time-end:16px;
+  --text-x:calc(var(--art-x) + var(--art) + var(--gap));
   position:relative; height:100px; overflow:hidden; pointer-events:none;
 }
-.suno-loading-art { position:absolute; left:var(--art-x); top:var(--art-y); width:var(--art); height:var(--art); overflow:hidden; border-radius:5px; background:#3a3a3d; }
+.suno-loading-art { position:absolute; left:var(--art-x); top:var(--art-y); width:var(--art); height:var(--art); overflow:hidden; border-radius:6px; background:#3a3a3d; }
 .suno-loading-art img { width:100%; height:100%; object-fit:cover; }
-.suno-loading :is(strong,.suno-loading-controls,.suno-loading-note) { position:absolute; left:calc(var(--art-x) + var(--art) + 12px); right:12px; }
-.suno-loading strong { top:var(--title-y); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:14px; line-height:20px; }
-.suno-loading-controls { bottom:var(--controls-y); display:flex; align-items:center; gap:10px; height:28px; opacity:.35; }
-.suno-loading-controls i:first-child { display:grid; place-items:center; width:28px; height:28px; flex:none; border-radius:50%; background:currentColor; }
-.suno-loading-controls i:first-child::after { content:''; margin-left:2px; border-left:9px solid #242426; border-block:6px solid transparent; }
-.suno-loading-controls i:last-child { flex:1; height:4px; border-radius:2px; background:currentColor; }
-.suno-loading-note { bottom:var(--controls-y); font-size:12px; }
+.suno-loading :is(strong,.suno-loading-controls,.suno-loading-note) { position:absolute; left:var(--text-x); }
+.suno-loading strong { top:var(--title-y); right:12px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:16px; font-weight:700; line-height:21px; }
+/* 38.5px: the embed's 16px gap and 22.5px end time. 54.5px: the same before the gauge, plus the start time. */
+.suno-loading-controls { top:var(--play-y); right:calc(var(--time-end) + 38.5px); display:flex; align-items:center; height:52px; opacity:.35; }
+.suno-loading-controls i:first-child { display:grid; place-items:center; width:52px; height:52px; margin-right:54.5px; flex:none; border-radius:50%; background:currentColor; }
+.suno-loading-controls i:first-child::after { content:''; margin-left:4px; border-left:16px solid #242426; border-block:10px solid transparent; }
+.suno-loading-controls i:last-child { flex:1; min-width:0; height:4px; border-radius:2px; background:currentColor; }
+.suno-loading-note { top:calc(var(--play-y) + 17px); right:12px; font-size:12px; }
+@container (width >= 480px) { .suno-loading { --gap:16px; --time-end:24px; } }
+@container (width >= 640px) { .suno-loading { --time-end:72px; } }
+/* 144px compact frame: lower rows, and art that scales with the width. */
+.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { --title-y:31px; --play-y:62px; --time-end:16px; }
+@container (320px <= width < 475px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading {
+    --art:calc(31.6cqw - 16px); --art-y:max(8px, calc(72px - var(--art) / 2));
+  }
+}
+@container (475px <= width < 480px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { --art:128px; }
+}
+@container (width >= 480px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { --art-x:16px; --art-y:16px; --art:112px; --time-end:32px; }
+}
+@container (width >= 640px) {
+  .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { --time-end:80px; }
+}
+/* Below 320px (the Workspace rail) the embed draws no art; text starts at 8px. */
+@container (width < 320px) {
+  .explore-suno .suno-loading { --art:0px; --gap:0px; }
+  .explore-suno .suno-loading-art { display:none; }
+}
 /* Opacity only, so the frame keeps its box. Input is gated by inert, lifted in
    the same render that starts the fade. */
 .explore-suno .suno-frame iframe { opacity:0; transition:opacity 140ms ease-out; }
@@ -250,7 +277,7 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 }
 .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame:not([hidden]) { height:141px; overflow:hidden; }
 .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame iframe { height:144px; }
-.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { height:141px; --title-y:33px; --controls-y:14px; }
+.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { height:141px; }
 /* Compact expanded toolbar: 29x36 targets (never overlapping), each holding a
    25px circle 4px from its left edge, so name and circles sit 4px apart and
    the last one 4px from the player edge. Rail and mini toolbars keep theirs. */
@@ -311,18 +338,15 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
     }
   }
   @container (320px <= width < 475px) {
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after,
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading {
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after {
       --art-x:9px; --art:calc(32.33cqw - 21px); --art-y:max(9px, calc(72px - var(--art) / 2));
     }
   }
   @container (475px <= width < 480px) {
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after,
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { --art-x:9px; --art-y:9px; --art:126px; }
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after { --art-x:9px; --art-y:9px; --art:126px; }
   }
   @container (width >= 480px) {
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after,
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading {
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after {
       --art-x:16px; --art-y:16px; --art:112px;
     }
   }

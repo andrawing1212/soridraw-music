@@ -1224,6 +1224,7 @@ export default function FavoritesPage({
   favorites, 
   toggleFavorite, 
   updateFavorite,
+  settlePendingStudioHeartSave,
   clearAllFavorites,
   unlockAllFavorites,
   lockAllFavorites,
@@ -1244,6 +1245,7 @@ export default function FavoritesPage({
   favorites: any[]; 
   toggleFavorite: (song: any) => void | Promise<void>; 
   updateFavorite: (id: string, updates: Record<string, any>, lyricExpectedFingerprint?: string, sourceForTitleEdit?: Record<string,any>, fenceAttempt?: MusicNoteFenceAttempt, titleRevisionBase?: number) => void | Record<string, any> | Promise<void | Record<string, any>>;
+  settlePendingStudioHeartSave?: (id: string) => Promise<void>;
   clearAllFavorites: () => void;
   unlockAllFavorites: () => void;
   lockAllFavorites: () => void;
@@ -2183,6 +2185,8 @@ export default function FavoritesPage({
   // 같은 곡의 제목 저장이 성공하면(재확정·직접 저장) 증명을 지운다 — 이후 base 는 저장 성공으로 갱신된 행 revision 을 따른다.
   const titleRevisionProvenInflatedRef = useRef(new Map<string, { inflated: number; server: number }>());
   const readOwnedServerSongForTitle = async (uid: string, id: string): Promise<Record<string, any> | null> => {
+    // 방금 하트 저장한 곡은 서버 문서가 아직 없을 수 있다: 그 곡의 저장을 먼저 끝낸 뒤 읽는다.
+    await settlePendingStudioHeartSave?.(id);
     const snap = await getDocFromServer(doc(db, 'favorites', id));
     if (snap.metadata.fromCache || auth.currentUser?.uid !== uid) return null;
     const data = snap.exists() ? snap.data() : null;
@@ -3837,6 +3841,7 @@ export default function FavoritesPage({
     const sourceFavorites = favoritesStore.getFavorites();
     for (let index = 0; index < songIds.length; index += MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT) {
       const chunk = songIds.slice(index, index + MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT);
+      await Promise.all(chunk.map((id) => settlePendingStudioHeartSave?.(id)));
       const batch = writeBatch(db);
       chunk.forEach((id) => {
         batch.update(doc(db, 'favorites', id), updates);
@@ -3845,7 +3850,10 @@ export default function FavoritesPage({
       // bounds its own payload to 10 ids (truncated flag) in buildSignal.
       const syncItems = chunk.map((id) => {
         const source = sourceFavorites.find((item: any) => String(item?.firestoreId || item?.id || '') === id);
-        return source ? { ...source, ...updates, id, firestoreId: id, updatedAtMs: Date.now() } : null;
+        if (!source) return null;
+        // 정산 전에 잡은 행의 화면 전용 표시가 남으면 Catalog delta·기기 신호에서 그 곡이 버려진다.
+        const { __studioHeartPendingLocal: _screenOnly, ...row } = source;
+        return { ...row, ...updates, id, firestoreId: id, updatedAtMs: Date.now() };
       }).filter(Boolean);
       await runV1MutationBoundary({
         domain: 'musicNote',
@@ -3869,6 +3877,7 @@ export default function FavoritesPage({
     const exactById = new Map(exactSources.map(song => [getFavoriteDocumentId(song), song]));
     for (let index = 0; index < patches.length; index += MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT) {
       const chunk = patches.slice(index, index + MUSIC_NOTE_FOLDER_WRITE_BATCH_LIMIT);
+      await Promise.all(chunk.map(({ id }) => settlePendingStudioHeartSave?.(id)));
       const batch = writeBatch(db);
       for (const { id, updates } of chunk) batch.update(doc(db, 'favorites', id), updates);
       const syncItems = chunk.map(({ id, updates }) => {
@@ -3880,7 +3889,10 @@ export default function FavoritesPage({
           || sourceFavorites.find((song: any) => getFavoriteDocumentId(song) === id)
           || activeFavoriteSource.find((song: any) => getFavoriteDocumentId(song) === id)
           || favorites.find((song: any) => getFavoriteDocumentId(song) === id);
-        return source ? { ...source, ...updates, id, firestoreId: id, updatedAtMs: Date.now() } : null;
+        if (!source) return null;
+        // 정산 전에 잡은 행의 화면 전용 표시가 남으면 Catalog delta·기기 신호에서 그 곡이 버려진다.
+        const { __studioHeartPendingLocal: _screenOnly, ...row } = source;
+        return { ...row, ...updates, id, firestoreId: id, updatedAtMs: Date.now() };
       }).filter(Boolean);
       await runV1MutationBoundary({
         domain: 'musicNote', operation, uid: user?.uid || '',
@@ -3962,6 +3974,7 @@ export default function FavoritesPage({
           const hydrated = await Promise.all(group.map(async (song) => {
             if (Array.isArray(song.noteFolderIds) || Array.isArray(song.musicNoteFolderIds)) return song;
             const id = getFavoriteDocumentId(song);
+            await settlePendingStudioHeartSave?.(id);
             const snap = await getDocFromServer(doc(db, 'favorites', id));
             if (!snap.exists()) throw new Error('FOLDER_CANONICAL_MISSING');
             const original = snap.data() as Record<string, any>;

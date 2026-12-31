@@ -1298,6 +1298,7 @@ test('confirmed Music Note title is durable and visible before navigation and af
     runInNewContext(transpile(`${functions}\nObject.assign(exports, { ${names.join(', ')} });`), {
       ...drafts, ...titleRevisionDeps,
       isMusicNoteTitleDraftHeld: () => false, holdMusicNoteTitleDraft: () => {}, releaseMusicNoteTitleDraftHold: () => {}, MUSIC_NOTE_TITLE_PATCH_KEYS: ['title', 'koreanTitle', 'englishTitle', 'displayGenre'], showFavoriteToast: () => {},
+      settleStudioHeartSaveBeforeNoteWrite: async () => {}, // 이 곡에는 대기 중인 하트 저장이 없다.
       exports, user, auth: { currentUser: user }, Date, console, navigator: { onLine: online },
       window: { addEventListener: noop, removeEventListener: noop },
       selectedSong: song, favoritesStore, hasMusicNoteTitlePatch, isSelectedSongReadOnly: false,

@@ -345,13 +345,20 @@ test('a cover only this PC shows is still repaired after its cached Catalog was 
   assert.equal((await openForRepair(after, canonical)).reads, 0);
 });
 
+// The page's order: the list loads first, opening a detail records the overlay afterwards.
 test('a cover the server Catalog already returns is not treated as unpublished', async () => {
   const canonical = row('a', cover(20));
   const server = fakeCatalogServer([canonical]);
   const phone = createClient(server);
-  phone.engine.rememberMusicNoteMediaPreview(UID, canonical, 20);
   await phone.load();
+  phone.engine.rememberMusicNoteMediaPreview(UID, canonical, 20);
   assert.equal((await openForRepair(phone, canonical)).reads, 0);
+  // A device with no overlay record yet that lists from its cached Catalog only.
+  const reloaded = createClient(server, new Map(), phone.database);
+  await reloaded.engine.readCatalogSnapshotFromLocalCache('musicNote', UID);
+  reloaded.engine.rememberMusicNoteMediaPreview(UID, canonical, 20);
+  assert.equal((await openForRepair(reloaded, canonical)).reads, 0);
+  assert.equal(server.posts, 0);
 });
 
 test('a healthy row, a removed cover or an unsaved cover publishes nothing', async () => {

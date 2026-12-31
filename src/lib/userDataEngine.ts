@@ -521,11 +521,14 @@ export const rememberMusicNoteMediaPreview = (
     if (existing.mediaVersion === mediaVersion && existing.version > version) return false;
   }
 
-  records[id] = { version, mediaVersion, patch, ...(existing?.publishedCover ? { publishedCover: existing.publishedCover } : {}) };
-  writeMusicNoteMediaOverlays(safeUid, records);
-
   const key = catalogKey('musicNote', safeUid);
   const current = catalogMemory.get(key);
+  // With no record yet, nothing was merged into this row: a cover it carries came from the server.
+  const listedCover = existing ? '' : current?.items.find((row) => String(row?.firestoreId || row?.id || '') === id)?.sunoCoverUrl;
+  const publishedCover = existing?.publishedCover || (listedCover && listedCover === patch.sunoCoverUrl ? listedCover : '');
+
+  records[id] = { version, mediaVersion, patch, ...(publishedCover ? { publishedCover } : {}) };
+  writeMusicNoteMediaOverlays(safeUid, records);
   if (current) catalogMemory.set(key, applyMusicNoteMediaOverlaysToSnapshot(safeUid, current));
   return true;
 };

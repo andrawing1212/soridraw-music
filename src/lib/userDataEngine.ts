@@ -48,6 +48,8 @@ type CatalogPublishOptions = {
   confirmedFolderStamps?: string[];
   // The proven-too-high title revision that same committed row replaces.
   confirmedInflatedTitleRevision?: number;
+  // #1604: rows proven by a server read; no write marked the list dirty.
+  canonicalRead?: boolean;
 };
 
 type CatalogDelta = {
@@ -758,6 +760,26 @@ const applyCatalogSyncResponse = (
   return isValidSnapshot(kind, next) && next.itemCount === payload.itemCount ? next : null;
 };
 
+// The app owns the device's removal marks and the canonical read.
+let musicNoteRemovalRecheck: ((uid: string, catalogRows: any[]) => Promise<string[]>) | null = null;
+export const registerMusicNoteRemovalRecheck = (recheck: typeof musicNoteRemovalRecheck): void => {
+  musicNoteRemovalRecheck = recheck;
+};
+
+// A released mark must also leave the unpublished deletions, or the retry after
+// this read would still delete the re-saved row.
+const releaseRevivedMusicNoteRemovals = async (uid: string, catalogRows: any[]): Promise<void> => {
+  const revived = new Set(await musicNoteRemovalRecheck?.(uid, catalogRows));
+  if (revived.size === 0) return;
+  const pending = restoreCatalogPending519('musicNote', uid);
+  const deletedIds = pending?.options.deletedIds || [];
+  if (!pending || !deletedIds.some((id) => revived.has(String(id)))) return;
+  pending.options = { ...pending.options, deletedIds: deletedIds.filter((id) => !revived.has(String(id))) };
+  if (!persistCatalogPending519(pending) && typeof localStorage !== 'undefined') {
+    try { localStorage.removeItem(pendingStorageKey519('musicNote', uid)); } catch {}
+  }
+};
+
 // A locally high revision is not evidence that this browser has the other
 // browsers' Music Note membership (folder moves keep updatedAtMs, and the
 // profile hint may not carry syncVersions.musicNote). PREVIEW validates R2 once
@@ -874,6 +896,7 @@ const readRemoteCatalogSnapshot = async (
         throw new Error('CATALOG_PAYLOAD_INVALID');
       }
       markCatalogRuntimeDiagnostic(kind, { stage: 'SNAPSHOT', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(resolved.itemCount || 0), revision: Number(resolved.revision || 0), errorCode: '' });
+      if (kind === 'musicNote') await releaseRevivedMusicNoteRemovals(uid, resolved.items);
       if (auth.currentUser?.uid !== uid) return null;
       const key = catalogKey(kind, uid);
       const current = catalogMemory.get(key) ?? localSnapshot;
@@ -1286,7 +1309,7 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
   options: CatalogPublishOptions = {},
 ): void => {
   if (!uid || !Array.isArray(sourceItems) || !isPreviewCatalogEnabled()) return;
-  const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind);
+  const dirtyRevision = readAdaptiveListIndexDirtyRevision(kind) || (options.canonicalRead ? 1 : 0);
   if (dirtyRevision <= 0) return;
   const key = catalogKey(kind, uid);
   const previous = restoreCatalogPending519(kind, uid);
@@ -1349,6 +1372,14 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     catalogPublishRetryCount521.delete(key);
     scheduleCommittedMusicNoteCatalogFlush521(key);
   }
+};
+
+// #1604: publish exact rows a server read proved; same queue as a committed save.
+export const publishCanonicalMusicNoteCatalogRows = (uid: string, rows: any[]): void => {
+  scheduleCatalogSnapshotPublishIfDirty('musicNote', uid, rows, {
+    canonicalRead: true,
+    confirmedChangedIds: rows.map((row) => String(row?.firestoreId || row?.id || '').trim()),
+  });
 };
 
 export const getPendingCatalogPublishCount = (uid: string): number => {

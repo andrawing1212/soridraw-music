@@ -133,7 +133,9 @@ import { markCacheDiagnostic } from './lib/cacheDiagnostics';
 import { canUseWarmCatalogWithoutRemote, readCatalogProfileRevision } from './lib/catalogWarmCachePolicy';
 import { scheduleListBundleWrite, subscribeListBundle, readListBundleFromServerOnce } from './lib/listBundleCache';
 import { schedulePreviewAdaptiveListIndexPublishIfDirty } from './lib/adaptiveListIndexV2';
-import { refreshCatalogSnapshotAfterKnownMutation, rememberMusicNoteMediaPreview, readPreservedMusicNoteMedia } from './lib/userDataEngine';
+import { refreshCatalogSnapshotAfterKnownMutation, rememberMusicNoteMediaPreview, readPreservedMusicNoteMedia, registerMusicNoteRemovalRecheck } from './lib/userDataEngine';
+import { createMusicNoteRemovalRecheck } from './lib/musicNoteRemovalRecheck';
+import { repairMusicNoteCatalogRows } from './lib/musicNoteCatalogRepairClient';
 const SORIDRAW_ADAPTIVE_LIST_INDEX_V2_20260906 = true;
 const SORIDRAW_COMMON_USER_DATA_ENGINE_1033 = true;
 
@@ -812,6 +814,7 @@ const rememberFavoriteDeletedTombstones = (uid: string, ids: string[]) => {
   if (!uid || safeIds.length === 0) return;
   const tombstones = getFavoriteDeletedTombstoneIds(uid);
   safeIds.forEach((id) => tombstones.add(id));
+  musicNoteRemovalRecheck.noteRemoved(safeIds);
   revokeNoteDocuments(uid, safeIds);
   writeFavoriteDeletedTombstoneIds(uid, tombstones);
 
@@ -838,6 +841,17 @@ const isFavoriteDeletedTombstoned = (uid: string, id: string): boolean => {
   if (!uid || !id) return false;
   return getFavoriteDeletedTombstoneIds(uid).has(id);
 };
+
+// #1604: a re-save this device never heard about. Exact-document read only.
+const musicNoteRemovalRecheck = createMusicNoteRemovalRecheck({
+  readRemovedIds: getFavoriteDeletedTombstoneIds,
+  forgetRemovedIds: forgetFavoriteDeletedTombstones,
+  readCanonical: async (id) => {
+    const snapshot = await getDocFromServer(doc(db, 'favorites', id));
+    return snapshot.exists() ? snapshot.data() : null;
+  },
+});
+registerMusicNoteRemovalRecheck(musicNoteRemovalRecheck.recheck);
 
 const filterDeletedFavoriteTombstones = (uid: string, list: any[]): any[] => {
   if (!uid || !Array.isArray(list) || list.length === 0) return Array.isArray(list) ? list : [];
@@ -11008,6 +11022,26 @@ const toggleCycleVariantSelection = (
               favoritePaginationFallbackModeRef.current = false;
               clearMusicNotePaginationCursor(currentUser.uid);
               setHasMoreFavorites(false);
+
+              // #1604: songs only this device still shows. Read before the
+              // merge below drops them; canonical decides if the Catalog lost one.
+              if (isFullMusicNoteCatalog && !meta.fromCache) {
+                const listedIds = new Set(catalogFavorites.map((favorite: any) => String(favorite?.firestoreId || favorite?.id || '')));
+                const shown = favoritesStore.getFavorites();
+                const unlisted = (shown.length > 0 ? shown : cachedFavs).filter((favorite: any) => {
+                  const favoriteId = String(favorite?.firestoreId || favorite?.id || '').trim();
+                  return favoriteId && !listedIds.has(favoriteId) && !localDeletedIds.has(favoriteId)
+                    && !isFavoriteSoftRemoved(favorite) && !isStudioHeartOptimisticFavorite(favorite);
+                });
+                void repairMusicNoteCatalogRows(currentUser.uid, unlisted).then((rows) => {
+                  if (rows.length === 0 || auth.currentUser?.uid !== currentUser.uid) return;
+                  setFavorites((current) => {
+                    const restored = filterDeletedFavoriteTombstones(currentUser.uid, mergeFavoritePages(current || [], rows));
+                    writeFavoritesCache(currentUser.uid, restored, { publishDerived: false });
+                    return restored;
+                  });
+                }).catch((error) => console.warn('Music Note list repair deferred:', error));
+              }
 
               setFavorites((prev) => {
                 // The login cache is a first-Catalog seed only. Once a Catalog

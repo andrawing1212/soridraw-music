@@ -36,6 +36,13 @@ const between = (source, start, end, from = 0) => {
 const recovery = await loadModule('src/lib/recentUnconfirmedRecovery436.ts');
 const guard453 = await loadModule('src/lib/recentSongCanonicalPreviewGuard453.ts');
 const gate = await loadModule('src/lib/recentSongsSyncGate.ts');
+// 실제 helper 를 같은 436 모듈 위에서 불러온다.
+const recoveryUrl = 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(read('src/lib/recentUnconfirmedRecovery436.ts'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText).toString('base64');
+const pendingTextRows = await import('data:text/javascript;base64,' + Buffer.from(ts.transpileModule(read('src/lib/recentPendingTextRows.ts'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText.replace("'./recentUnconfirmedRecovery436'", `'${recoveryUrl}'`)).toString('base64'));
 
 const UID = 'owner-a';
 const sid = (n) => 'sd_' + String(n).padStart(32, '0');
@@ -88,7 +95,7 @@ const fakeFirestore = (initial) => {
 // One vm context per scenario. Real top-level App.tsx helpers + real libs.
 // pendingSignal: an unacknowledged RTDB/profile change, i.e. the normal reason
 // Studio performs its one canonical read. Without it a warm cache costs R0.
-const createHarness = ({ canonical, cache = null, backup = [], unconfirmed = [], pendingMarker = false, pendingInMemory = null, pendingSignal = 1 }) => {
+const createHarness = ({ canonical, cache = null, backup = [], unconfirmed = [], pendingMarker = false, pendingInMemory = null, pendingSignal = 1, marker = null }) => {
   const storage = memoryStorage();
   if (unconfirmed.length) storage.setItem('soridraw_recent_unconfirmed_generated_v1_' + UID, JSON.stringify(unconfirmed));
   const firestore = fakeFirestore(canonical);
@@ -117,6 +124,7 @@ const createHarness = ({ canonical, cache = null, backup = [], unconfirmed = [],
     RECENT_SONGS_SYNC_VERSION_EVENT: 'soridraw:recent-songs-sync-version-v2',
     ...gate,
     ...recovery,
+    ...pendingTextRows,
     ...guard453,
     // Inside-App state used by the extracted blocks.
     user: { uid: UID },
@@ -128,7 +136,8 @@ const createHarness = ({ canonical, cache = null, backup = [], unconfirmed = [],
     recentSongTextWritePendingRef: { current: pendingInMemory },
     recentSongsReadyToCacheRef: { current: false },
     preserveHistoryIndexOnNextSnapshotRef: { current: null },
-    hasRecentSongTextPendingMarker: () => pendingMarker,
+    hasRecentSongTextPendingMarker: () => pendingMarker || Boolean(marker),
+    readRecentSongTextPendingMarker: () => marker,
     readRecentSongsPendingSignalVersion: () => pendingSignal,
     readRecentSongsAcknowledgedSignalVersion: () => 0,
     readRecentSongsRetainedDraftGap460: () => 0,
@@ -159,6 +168,23 @@ const runStudioRead = async (harness) => {
   runRead();
   await tick();
 };
+
+test('Studio 서버 읽기: 병합 불가로 보류한 곡만 남으면 읽기는 진행하고 그 행의 초안만 유지한다', async () => {
+  const draft = song(1, { title: '보류 초안' });
+  const serverRows = [song(1), song(2, { title: '다른 기기 변경' })];
+  for (const held of [true, false]) {
+    const h = createHarness({
+      canonical: { songs: serverRows, syncVersion: 5_000_000 },
+      cache: { history: [draft, song(2)], historyIndex: 0, latestGenerationBatchId: null },
+      pendingInMemory: { uid: UID, songs: [draft, song(2)], held },
+      marker: { held, songIds: [sid(1)] },
+    });
+    await runStudioRead(h);
+    assert.equal(h.firestore.state.reads, held ? 1 : 0);
+    assert.deepEqual(h.local.cache.history.map((row) => row.title),
+      held ? ['보류 초안', '다른 기기 변경'] : ['보류 초안', 'Song 2']);
+  }
+});
 
 // Real one-time 436 recovery effect from App.tsx.
 const recoveryEffect = between(app,

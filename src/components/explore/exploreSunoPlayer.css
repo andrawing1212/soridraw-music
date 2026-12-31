@@ -51,7 +51,7 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
   background:#242426;
   color:var(--text-primary,#fafafa);
 }
-.suno-frame,.explore-suno p { grid-area:1 / 1; min-width:0; }
+.suno-frame,.suno-loading,.explore-suno p { grid-area:1 / 1; min-width:0; }
 .suno-frame { filter:grayscale(1); }
 .suno-frame iframe { display:block; width:100%; height:100px; border:0; }
 .explore-suno p { margin:0; padding:8px; font-size:13px; }
@@ -69,8 +69,23 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 @container (width < 676px) {
   .explore-suno { grid-template-columns:minmax(0,1fr); grid-template-rows:44px 100px; height:144px; }
   .suno-toolbar { grid-area:1 / 1; }
-  .suno-frame,.explore-suno p { grid-area:2 / 1; }
+  .suno-frame,.suno-loading,.explore-suno p { grid-area:2 / 1; }
 }
+/* Placeholder under the official frame: same art box as the embed's (and the
+   colour mask's), title beside it, dimmed play circle and gauge. */
+.suno-loading {
+  --art-x:8px; --art-y:8px; --art:84px; --title-y:14px; --controls-y:10px;
+  position:relative; height:100px; overflow:hidden; pointer-events:none;
+}
+.suno-loading-art { position:absolute; left:var(--art-x); top:var(--art-y); width:var(--art); height:var(--art); overflow:hidden; border-radius:5px; background:#3a3a3d; }
+.suno-loading-art img { width:100%; height:100%; object-fit:cover; }
+.suno-loading :is(strong,.suno-loading-controls,.suno-loading-note) { position:absolute; left:calc(var(--art-x) + var(--art) + 12px); right:12px; }
+.suno-loading strong { top:var(--title-y); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:14px; line-height:20px; }
+.suno-loading-controls { bottom:var(--controls-y); display:flex; align-items:center; gap:10px; height:28px; opacity:.35; }
+.suno-loading-controls i:first-child { display:grid; place-items:center; width:28px; height:28px; flex:none; border-radius:50%; background:currentColor; }
+.suno-loading-controls i:first-child::after { content:''; margin-left:2px; border-left:9px solid #242426; border-block:6px solid transparent; }
+.suno-loading-controls i:last-child { flex:1; height:4px; border-radius:2px; background:currentColor; }
+.suno-loading-note { bottom:var(--controls-y); font-size:12px; }
 /* APP516 compact presentation, with the same official iframe element retained
    using its native hidden attribute. No resize/position trick or playback command. */
 .explore-suno .suno-frame[hidden] { display:none; }
@@ -154,7 +169,7 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
     grid-template-columns:minmax(0,1fr);
   }
   .suno-dock[data-suno-rail] .suno-toolbar { grid-area:1 / 1; }
-  .suno-dock[data-suno-rail] :is(.suno-frame,.explore-suno p) { grid-area:2 / 1; }
+  .suno-dock[data-suno-rail] :is(.suno-frame,.suno-loading,.explore-suno p) { grid-area:2 / 1; }
   /* Radius is on the outer padded card only; no iframe content is clipped. */
   .suno-dock[data-suno-rail] .explore-suno:has(> .suno-toolbar[data-mini="true"]) {
     height:50px; padding:0; grid-template-rows:50px;
@@ -213,7 +228,7 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 .suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] {
   grid-template-columns:minmax(0,1fr); grid-template-rows:100px; height:100px;
 }
-.suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > .suno-frame { grid-area:1 / 1; }
+.suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > :is(.suno-frame,.suno-loading) { grid-area:1 / 1; }
 .suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > p { align-self:end; }
 .suno-dock:not([data-suno-rail]) .explore-suno[data-integrated] > .suno-toolbar { top:4px; right:4px; }
 /* Toolbar does not fit beside the title: no separate action row or column. The
@@ -225,11 +240,12 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
   grid-template-columns:minmax(0,1fr); grid-template-rows:146px; height:146px; background:#2b2b2b;
 }
 .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-toolbar[data-mini="false"] { background:none; }
-.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) > :is(.suno-frame,p) {
+.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]):has(> .suno-toolbar[data-mini="false"]) > :is(.suno-frame,.suno-loading,p) {
   grid-area:1 / 1; align-self:end;
 }
 .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame:not([hidden]) { height:141px; overflow:hidden; }
 .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame iframe { height:144px; }
+.suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { height:141px; --title-y:33px; --controls-y:14px; }
 /* Compact expanded toolbar: 29x36 targets (never overlapping), each holding a
    25px circle 4px from its left edge, so name and circles sit 4px apart and
    the last one 4px from the player edge. Rail and mini toolbars keep theirs. */
@@ -290,15 +306,18 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
     }
   }
   @container (320px <= width < 475px) {
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after {
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after,
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading {
       --art-x:9px; --art:calc(32.33cqw - 21px); --art-y:max(9px, calc(72px - var(--art) / 2));
     }
   }
   @container (475px <= width < 480px) {
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after { --art-x:9px; --art-y:9px; --art:126px; }
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after,
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading { --art-x:9px; --art-y:9px; --art:126px; }
   }
   @container (width >= 480px) {
-    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after {
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-frame::after,
+    .suno-dock:not([data-suno-rail]) .explore-suno:not([data-integrated]) > .suno-loading {
       --art-x:16px; --art-y:16px; --art:112px;
     }
   }

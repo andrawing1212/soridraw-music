@@ -247,6 +247,8 @@ body:has(> .suno-dock:not([data-suno-rail])) .soridraw-studio-center-modal-host
 [data-mini="true"] .suno-chevron { transform:translateY(2px) rotate(225deg); }
 .suno-more-menu a { display:flex; align-items:center; min-height:44px; }
 .suno-dock .explore-suno { position:relative; border-radius:10px; }
+/* Explore only, while the placeholder is up: square outer corners. */
+body:has(.soridraw-explore-page) .suno-dock .explore-suno:has(> .suno-loading) { border-radius:0; }
 .suno-dock .suno-toolbar[data-mini="false"] {
   position:absolute; grid-area:auto; top:0; right:0; z-index:1; max-width:100%;
   background:#242426e6; border-radius:22px;

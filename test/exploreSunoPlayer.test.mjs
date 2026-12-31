@@ -85,3 +85,10 @@ test('선택 직후에는 곡 정보가 담긴 비조작 placeholder 가 iframe 
   assert.equal(html.match(/<iframe /g).length, 1);
   assert.match(html, /<iframe [^>]*\binert=""/);
 });
+
+test('Explore 로딩 중에만 플레이어 외곽 라운드를 없앤다', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const css = await readFile(path.join(root, 'src/components/explore/exploreSunoPlayer.css'), 'utf8');
+  assert.match(css, /body:has\(\.soridraw-explore-page\) \.suno-dock \.explore-suno:has\(> \.suno-loading\) \{ border-radius:0; \}/);
+  assert.match(css, /\.suno-dock \.explore-suno \{ position:relative; border-radius:10px; \}/);
+});

@@ -28,7 +28,8 @@ const GENRE_ENTRIES: GenreEntry[] = (() => {
 
 // 서버 색인과 같은 정규화. 중복 제거에만 쓴다(_, - 는 서로 다른 저장값이다).
 const wireKey = (value: unknown) => String(value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
-const words = (value: unknown) => wireKey(value).replace(/[\s_&-]+/g, ' ').trim().split(' ').filter(Boolean);
+// R&B 표기(r&b, 알앤비)는 비교할 때 rnb 하나로 본다. 보내는 저장값은 원문 그대로다.
+const words = (value: unknown) => wireKey(value).replace(/r\s*&\s*b|알앤비/g, 'rnb').replace(/[\s_&-]+/g, ' ').trim().split(' ').filter(Boolean);
 const compact = (value: unknown) => words(value).join('');
 
 const KOREAN_FAMILY_ALIASES: Array<[RegExp, string[]]> = [
@@ -52,6 +53,15 @@ const KOREAN_FAMILY_ALIASES: Array<[RegExp, string[]]> = [
   [/클래식/, ['Classical']],
 ];
 
+// 계열의 저장 형태가 7개를 넘는 검색어. 현재 선택기 id와 과거 라벨 저장값을 함께 담도록 순서를 정한다.
+const CITY_POP_VALUES = ['City Pop', 'city_pop', 'citypop', 'j_city_pop', 'k_city_pop', 'modern_city_pop', 'J-City Pop', 'K-City Pop'];
+const RNB_VALUES = ['R&B', 'rnb', 'contemporary_rnb', 'alternative_rnb', 'Contemporary R&B', 'PBR&B', 'acoustic_rnb', 'city_rnb'];
+const PRIORITY_VALUES: Record<string, string[]> = {
+  citypop: CITY_POP_VALUES,
+  시티팝: CITY_POP_VALUES,
+  rnb: RNB_VALUES,
+};
+
 const matchesExactly = (entry: GenreEntry, key: string) =>
   [entry.id, entry.label, entry.labelKo].some((value) => compact(value) === key);
 
@@ -64,6 +74,7 @@ const matchesPartially = (entry: GenreEntry, key: string) => {
     return key.length >= 2 && ko.length >= 2 && (ko.includes(key) || key.includes(ko));
   }
   if (key.length < 3) return false;
+  if (key === 'rnb') return compact(entry.label).includes('rnb'); // Contemporary R&B, PBR&B
   return [entry.id, entry.label].some((value) => {
     const parts = words(value);
     return parts.some((_, start) => {
@@ -87,6 +98,7 @@ export const getExploreGenreAliases337 = (query: string): string[] => {
 
   // 우선순위: 검색어와 같은 장르 → 한글 계열 별칭 → 부분 일치. 각 단계는 id가 라벨보다 먼저다.
   const candidates = [
+    ...(PRIORITY_VALUES[key] || []),
     ...exact.map((entry) => entry.id),
     ...exact.map((entry) => entry.label),
     ...familyValues,

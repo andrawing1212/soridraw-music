@@ -67,6 +67,24 @@ test('시티팝 / City Pop: 계열 장르(id·라벨) 전부', async () => {
   }
 });
 
+test('라벨로 저장된 계열 곡도 계속 검색된다(J-City Pop, K-City Pop)', async () => {
+  const labels = makeDb([['j', 'J-City Pop'], ['k', 'k_city_pop'], ['jid', 'j_city_pop'], ['flat', 'citypop']]);
+  for (const q of ['시티팝', 'City Pop']) {
+    const found = await search(labels, q);
+    for (const id of ['j', 'k', 'jid', 'flat']) assert.ok(found.includes(id), `${q}: ${id}`);
+  }
+});
+
+test('R&B / rnb / 알앤비: 계열의 id·라벨 저장 곡', async () => {
+  const rnb = makeDb([
+    ['base', 'rnb'], ['label', 'R&B'], ['cid', 'contemporary_rnb'], ['clabel', 'Contemporary R&B'],
+    ['pb', 'PBR&B'], ['alt', 'alternative_rnb'], ['ac', 'acoustic_rnb'],
+  ]);
+  for (const q of ['R&B', 'r&b', 'rnb', '알앤비']) {
+    assert.deepEqual((await search(rnb, q)).sort(), ['ac', 'alt', 'base', 'cid', 'clabel', 'label', 'pb'], q);
+  }
+});
+
 test('부분 검색: soul, 네오', async () => {
   assert.deepEqual(await search(db, 'soul'), ['neo']);
   assert.deepEqual(await search(db, '네오'), ['neo']);
@@ -80,7 +98,7 @@ test('제목·크리에이터 검색은 그대로, 일반 단어는 장르로 �
 });
 
 test('genre 인자는 7개 이하(서버가 검색어 포함 8개만 사용), 검색어 자체는 중복해서 보내지 않는다', () => {
-  for (const q of ['시티팝', '힙합', '발라드', 'pop', 'rock', 'jazz', '팝']) {
+  for (const q of ['시티팝', '힙합', '발라드', 'pop', 'rock', 'jazz', '팝', 'R&B', 'rnb', '알앤비', 'City Pop']) {
     const list = aliases(q);
     assert.ok(list.length <= 7, q);
     assert.equal(new Set(list.map((v) => v.toLowerCase())).size, list.length, q);

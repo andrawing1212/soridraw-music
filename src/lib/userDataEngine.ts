@@ -356,6 +356,8 @@ type MusicNoteMediaOverlayRecord = {
   version: number;
   mediaVersion: number;
   patch: Record<string, any>;
+  // The cover a server Catalog response or an accepted publish last showed for this row.
+  publishedCover?: string;
 };
 
 const getMusicNoteMediaOverlayStorageKey = (uid: string) =>
@@ -391,7 +393,8 @@ const readMusicNoteMediaOverlays = (uid: string): Record<string, MusicNoteMediaO
       const version = Math.max(0, Math.floor(Number(value?.version || 0)));
       const mediaVersion = Math.max(0, Math.floor(Number(value?.mediaVersion || 0)));
       if (!safeId || !version || Object.keys(patch).length === 0) continue;
-      result[safeId] = { version, mediaVersion, patch };
+      const publishedCover = typeof value?.publishedCover === 'string' ? value.publishedCover : '';
+      result[safeId] = { version, mediaVersion, patch, ...(publishedCover ? { publishedCover } : {}) };
     }
     return result;
   } catch {
@@ -414,9 +417,29 @@ const writeMusicNoteMediaOverlays = (
   } catch {}
 };
 
-// Rows whose cover this device only has in its own overlay: the Catalog copy it read did not carry it.
-const overlayOnlyMusicNoteCovers = new Set<string>();
-export const isMusicNoteCoverOnlyOnThisDevice = (uid: string, id: string): boolean => overlayOnlyMusicNoteCovers.has(`${uid}:${id}`);
+// A cover this device holds that the shared Catalog has not been seen to carry. It is kept
+// with the overlay record: the cached snapshot is stored with overlays merged in, so after a
+// reload that copy cannot tell what the server has.
+export const isMusicNoteCoverOnlyOnThisDevice = (uid: string, id: string): boolean => {
+  const record = readMusicNoteMediaOverlays(uid)[id];
+  return Boolean(record?.patch.sunoCoverUrl) && record.patch.sunoCoverUrl !== record.publishedCover;
+};
+
+// `serverRows` must be rows as the server holds them, never a locally merged snapshot.
+const noteServerMusicNoteCovers = (uid: string, serverRows: any[]): void => {
+  const records = readMusicNoteMediaOverlays(uid);
+  let changed = false;
+  for (const row of serverRows) {
+    const record = records[String(row?.firestoreId || row?.id || '').trim()];
+    const cover = record?.patch.sunoCoverUrl;
+    if (!cover) continue;
+    const publishedCover = row.sunoCoverUrl === cover ? cover : undefined;
+    if (record.publishedCover === publishedCover) continue;
+    record.publishedCover = publishedCover;
+    changed = true;
+  }
+  if (changed) writeMusicNoteMediaOverlays(uid, records);
+};
 
 const applyMusicNoteMediaOverlaysToSnapshot = (
   uid: string,
@@ -455,7 +478,6 @@ const applyMusicNoteMediaOverlaysToSnapshot = (
     }
 
     changed = true;
-    if (record.patch.sunoCoverUrl && !item?.sunoCoverUrl) overlayOnlyMusicNoteCovers.add(`${uid}:${id}`);
     return { ...item, ...record.patch };
   });
 
@@ -499,7 +521,7 @@ export const rememberMusicNoteMediaPreview = (
     if (existing.mediaVersion === mediaVersion && existing.version > version) return false;
   }
 
-  records[id] = { version, mediaVersion, patch };
+  records[id] = { version, mediaVersion, patch, ...(existing?.publishedCover ? { publishedCover: existing.publishedCover } : {}) };
   writeMusicNoteMediaOverlays(safeUid, records);
 
   const key = catalogKey('musicNote', safeUid);
@@ -914,6 +936,12 @@ const readRemoteCatalogSnapshot = async (
       } else {
         throw new Error('CATALOG_PAYLOAD_INVALID');
       }
+      // Only what this response itself carries: a delta leaves other rows to the local copy.
+      if (kind === 'musicNote') {
+        noteServerMusicNoteCovers(uid, isValidSnapshot(kind, payload)
+          ? payload.items
+          : (payload as CatalogSyncResponse).deltas.flatMap((entry) => entry.upserts));
+      }
       markCatalogRuntimeDiagnostic(kind, { stage: 'SNAPSHOT', attempt: attempt + 1, httpStatus: response.status, remoteItemCount: Number(resolved.itemCount || 0), revision: Number(resolved.revision || 0), errorCode: '' });
       if (kind === 'musicNote') await releaseRevivedMusicNoteRemovals(uid, resolved.items);
       if (auth.currentUser?.uid !== uid) return null;
@@ -1303,6 +1331,8 @@ const flushCatalogPendingPublishOnce521 = async (key: string): Promise<void> => 
     await readRemoteCatalogSnapshot(kind, uid, readKnownRemoteCatalogRevision(kind, uid), previous);
     return;
   }
+
+  if (kind === 'musicNote') noteServerMusicNoteCovers(uid, built.delta.upserts);
 
   const confirmedSnapshot: SoridrawCatalogSnapshot = {
     ...built.nextSnapshot,

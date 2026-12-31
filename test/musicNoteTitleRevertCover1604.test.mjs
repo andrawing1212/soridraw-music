@@ -160,7 +160,23 @@ const fakeCatalogServer = (rows) => {
   return server;
 };
 
-const createClient = (server, storage = new Map()) => {
+// Just the get/put surface the Catalog cache uses, kept across page reloads.
+const fakeIndexedDb = (records) => {
+  const later = (target, name, result) => queueMicrotask(() => { target.result = result; target[name]?.(); });
+  const database = {
+    objectStoreNames: { contains: () => true }, close: () => {},
+    transaction: () => {
+      const transaction = { objectStore: () => ({
+        get: (key) => { const request = {}; later(request, 'onsuccess', structuredClone(records.get(key))); return request; },
+        put: (value) => { records.set(value.key, structuredClone(value)); queueMicrotask(() => transaction.oncomplete?.()); },
+      }) };
+      return transaction;
+    },
+  };
+  return { open: () => { const request = {}; later(request, 'onsuccess', database); return request; }, deleteDatabase: () => {} };
+};
+
+const createClient = (server, storage = new Map(), database = new Map()) => {
   const localStorage = {
     getItem: (key) => storage.get(key) ?? null,
     setItem: (key, value) => { storage.set(key, String(value)); },
@@ -178,10 +194,10 @@ const createClient = (server, storage = new Map()) => {
     window: { location: { hostname: 'soridraw.com' } },
     localStorage, fetch: server.fetch, console: { ...console, warn: () => {} },
     setTimeout: (fn, ms) => (ms === 0 || ms === 250 || ms === 350 ? setTimeout(fn, 0) : 1),
-    clearTimeout: () => {}, TextEncoder, URL, structuredClone,
+    clearTimeout: () => {}, TextEncoder, URL, structuredClone, indexedDB: fakeIndexedDb(database),
   });
   return {
-    engine, storage,
+    engine, storage, database,
     stage: (rows, options) => engine.scheduleCatalogSnapshotPublishIfDirty('musicNote', UID, rows, options),
     flush: () => engine.flushPendingCatalogPublishes(UID),
     load: () => engine.readCatalogSnapshotCacheFirst('musicNote', UID),
@@ -288,6 +304,54 @@ test('an existing row without its cover is repaired from the confirmed document'
   const previewOnly = createRepair(row('a', cover(20)), canonical, true); // this device's own overlay
   await previewOnly.run(canonical);
   assert.deepEqual(previewOnly.calls.published, [canonical.sunoCoverUrl]);
+});
+
+// The real repair against the real engine, as the page runs it on detail open.
+const openForRepair = async (client, canonical) => {
+  const calls = { reads: 0 };
+  const { createMusicNoteCatalogRepair } = loadModule('src/lib/musicNoteCatalogRepair.ts', {
+    musicNoteSavedState: savedState, musicNoteTitleRevision: titleRevision,
+  });
+  await createMusicNoteCatalogRepair({
+    readCatalogRows: async () => (await client.engine.readCatalogSnapshotFromLocalCache('musicNote', UID)).items,
+    readCanonical: async () => { calls.reads += 1; return canonical; },
+    publish: client.engine.publishCanonicalMusicNoteCatalogRows,
+    isCoverUnpublished: client.engine.isMusicNoteCoverOnlyOnThisDevice,
+  })(UID, [canonical]);
+  return calls;
+};
+// A new page over the same device storage. No full server read follows: the saved
+// revision is current, so the page works from its cached Catalog.
+const reload = (server, client) => createClient(server, client.storage, client.database);
+
+test('a cover only this PC shows is still repaired after its cached Catalog was saved and the page reloaded', async () => {
+  const server = fakeCatalogServer([row('a'), row('b')]);
+  const pc = createClient(server);
+  await pc.load();
+  const canonical = row('a', cover(20));
+  pc.engine.rememberMusicNoteMediaPreview(UID, canonical, 20);
+  // An unrelated publish stores the overlay-merged snapshot on this device.
+  pc.stage([row('b', { title: 'B', updatedAtMs: 30 })]);
+  await pc.flush();
+  assert.equal(server.items.get('a').sunoCoverUrl, undefined);
+  const reloaded = reload(server, pc);
+  reloaded.engine.rememberMusicNoteMediaPreview(UID, canonical, 20); // opening the detail records it again
+  assert.equal((await openForRepair(reloaded, canonical)).reads, 1);
+  await reloaded.flush();
+  assert.equal(server.items.get('a').sunoCoverUrl, canonical.sunoCoverUrl);
+  // Confirmed in the Catalog: later visits read nothing.
+  const after = reload(server, reloaded);
+  after.engine.rememberMusicNoteMediaPreview(UID, canonical, 20);
+  assert.equal((await openForRepair(after, canonical)).reads, 0);
+});
+
+test('a cover the server Catalog already returns is not treated as unpublished', async () => {
+  const canonical = row('a', cover(20));
+  const server = fakeCatalogServer([canonical]);
+  const phone = createClient(server);
+  phone.engine.rememberMusicNoteMediaPreview(UID, canonical, 20);
+  await phone.load();
+  assert.equal((await openForRepair(phone, canonical)).reads, 0);
 });
 
 test('a healthy row, a removed cover or an unsaved cover publishes nothing', async () => {

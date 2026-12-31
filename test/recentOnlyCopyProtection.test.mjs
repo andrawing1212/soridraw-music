@@ -36,6 +36,10 @@ const between = (source, start, end, from = 0) => {
 const recovery = await loadModule('src/lib/recentUnconfirmedRecovery436.ts');
 const guard453 = await loadModule('src/lib/recentSongCanonicalPreviewGuard453.ts');
 const gate = await loadModule('src/lib/recentSongsSyncGate.ts');
+const pendingTextRows = { applyPendingRecentTextRows: (rows, pending, getId) => pending.reduce((acc, row) => {
+  const next = recovery.patchExactRecentTextRow436(acc.rows, row, getId);
+  return next ? { rows: next, applied: [...acc.applied, next.find((s) => getId(s) === getId(row))] } : acc;
+}, { rows, applied: [] }) };
 
 const UID = 'owner-a';
 const sid = (n) => 'sd_' + String(n).padStart(32, '0');
@@ -117,6 +121,7 @@ const createHarness = ({ canonical, cache = null, backup = [], unconfirmed = [],
     RECENT_SONGS_SYNC_VERSION_EVENT: 'soridraw:recent-songs-sync-version-v2',
     ...gate,
     ...recovery,
+    ...pendingTextRows,
     ...guard453,
     // Inside-App state used by the extracted blocks.
     user: { uid: UID },

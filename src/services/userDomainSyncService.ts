@@ -626,7 +626,16 @@ const buildSignal = (
     try {
       const projected = projectRecentSongForSync(context.syncItem);
       if (projected) {
-        const encoded = JSON.stringify(projected);
+        // #1604: 같은 정산에 반영된 다른 곡도 같은 신호에 싣는다. 크기를 넘으면 partial 로 표시해
+        // 수신 기기가 기존 경로로 정본을 1회 확인하게 한다(곡 누락 방지).
+        const others = (context.syncItems || [])
+          .filter((item) => item !== context.syncItem)
+          .map(projectRecentSongForSync)
+          .filter(Boolean);
+        let encoded = JSON.stringify(others.length ? { ...projected, __recentSongAlsoSettled: others } : projected);
+        if (others.length && encoded.length > MAX_SYNC_ITEM_JSON_CHARS) {
+          encoded = JSON.stringify({ ...projected, __recentSongPartial: true });
+        }
         if (encoded.length <= MAX_SYNC_ITEM_JSON_CHARS) itemJson = encoded;
       }
     } catch {}

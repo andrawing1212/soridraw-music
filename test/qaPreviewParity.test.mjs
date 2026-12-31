@@ -9,6 +9,8 @@ const source = (path) => readFileSync(path, 'utf8');
 const transpile = (code) => ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
+// The Catalog delta slice uses this imported helper; run the real one.
+const titleEvidence = source('src/lib/musicNoteTitleRevision.ts').replace(/^export /gm, '');
 
 test('Library capture pointerdown preserves selection on load-more and the folder strip', () => {
   const library = source('src/pages/SunoLibraryPage.tsx');
@@ -566,7 +568,7 @@ test('committed folder changes publish exact Catalog rows with PREVIEW retry pat
     publishRemoteCatalogDelta: async (_uid, body) => { published.push(body); return replies.shift(); },
     writeCatalogSnapshotToLocalCache: async (_k, _u, snap) => { local = snap; },
   };
-  runInNewContext(`${transpile(consts + delta + queue)}
+  runInNewContext(`${transpile(titleEvidence + consts + delta + queue)}
     this.schedule = scheduleCatalogSnapshotPublishIfDirty;
     this.pending = catalogPendingPublishes;`, context);
   const runTimer = async () => { const t = timers.shift(); t.fn(); for (let i = 0; i < 20; i++) await null; return t.ms; };
@@ -657,7 +659,7 @@ test('committed Music Note Catalog pending intent survives reload until server A
       },
       writeCatalogSnapshotToLocalCache: async (_kind, _uid, snapshot) => { local = snapshot; },
     };
-    runInNewContext(`${transpile(state + delta + queue)}
+    runInNewContext(`${transpile(titleEvidence + state + delta + queue)}
       this.schedule = scheduleCatalogSnapshotPublishIfDirty;
       this.pendingCount = getPendingCatalogPublishCount;
       this.flush = flushPendingCatalogPublishes;`, context);
@@ -794,7 +796,7 @@ test('committed Catalog intent survives Worker failure and settles on an old-Wor
     },
     writeCatalogSnapshotToLocalCache: async (_kind, _uid, snapshot) => { local = snapshot; },
   };
-  runInNewContext(`${transpile(state + delta + queue)}
+  runInNewContext(`${transpile(titleEvidence + state + delta + queue)}
     this.schedule = scheduleCatalogSnapshotPublishIfDirty;
     this.pendingCount = getPendingCatalogPublishCount;
     this.flush = flushPendingCatalogPublishes;`, context);

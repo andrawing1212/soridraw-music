@@ -1251,7 +1251,8 @@ const stageCommittedMusicNoteExactItem = (
     }
     return;
   }
-  if (context.operation !== 'save' && context.operation !== 'restore') return;
+  if (context.operation !== 'save' && context.operation !== 'restore'
+    && !(context.operation === 'update' && context.titleCatalogChanged === true)) return;
   const documentId = documentIds[0] || resultDocumentId(result);
   if (!documentId) return;
   const item = projectCatalogItemForSync('musicNote', { ...source, id: documentId, firestoreId: documentId, uid: context.uid });

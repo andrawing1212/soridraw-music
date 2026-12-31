@@ -1,5 +1,6 @@
 import { auth, getFirebaseAppCheckToken } from '../firebase';
 import { isMusicNoteItemRemoved } from './musicNoteSavedState';
+import { keepHigherMusicNoteTitleEvidence } from './musicNoteTitleRevision';
 import { readUserProfileCache } from './userProfileCache';
 import {
   clearAdaptiveListIndexDirtyRevision,
@@ -181,8 +182,15 @@ const pendingStorageKey519 = (kind: SoridrawCatalogKind, uid: string) =>
 const persistCatalogPending519 = (pending: CatalogPendingPublish519): boolean => {
   if (typeof localStorage === 'undefined') return false;
   try {
-    const payload = JSON.stringify(pending);
-    if (utf8Size(payload) > CATALOG_PENDING_MAX_BYTES_519) return false;
+    let payload = JSON.stringify(pending);
+    if (utf8Size(payload) > CATALOG_PENDING_MAX_BYTES_519) {
+      // A whole-list stage can exceed the cap. Keep at least the exact committed
+      // rows and deletions durable; the rest is re-staged by a later list write.
+      const confirmed = new Set(pending.confirmedChangedIds || []);
+      if (confirmed.size === 0 && !(pending.options.deletedIds || []).length) return false;
+      payload = JSON.stringify({ ...pending, sourceItems: pending.sourceItems.filter((item) => confirmed.has(String(item.id))) });
+      if (utf8Size(payload) > CATALOG_PENDING_MAX_BYTES_519) return false;
+    }
     localStorage.setItem(pendingStorageKey519(pending.kind, pending.uid), payload);
     return true;
   } catch { return false; }
@@ -966,6 +974,35 @@ export const readCatalogSnapshotCacheFirst = async (
 
 const stableItemHash = (item: any): string => JSON.stringify(item);
 
+const MUSIC_NOTE_FOLDER_STAMP_GROUPS = [
+  ['noteFolderUpdatedAt', 'noteFolderId'],
+  ['sharedNoteFolderUpdatedAt', 'sharedNoteFolderId'],
+] as const;
+
+// A list row is only as new as the device that holds it. It must not roll back a
+// Catalog row another write already moved forward. `trustContent` is for rows a
+// Firestore write just committed: device clocks must not veto those.
+const resolveMusicNoteCatalogRow = (prior: any, item: any, trustContent: boolean): any => {
+  if (!prior) return item;
+  const older = !trustContent && Number(item.updatedAtMs || 0) > 0
+    && Number(prior.updatedAtMs || 0) > Number(item.updatedAtMs || 0);
+  const base = keepHigherMusicNoteTitleEvidence(prior, older ? prior : item);
+  // Folder moves keep updatedAtMs, so each folder follows its own stamp.
+  let next = base;
+  for (const [stamp, ...fields] of MUSIC_NOTE_FOLDER_STAMP_GROUPS) {
+    const priorStamp = Number(prior[stamp] || 0);
+    const itemStamp = Number(item[stamp] || 0);
+    const source = priorStamp > itemStamp ? prior : older && itemStamp > priorStamp ? item : null;
+    if (!source || source === base) continue;
+    next = { ...next };
+    for (const key of [stamp, ...fields]) {
+      if (key in source) next[key] = source[key];
+      else delete next[key];
+    }
+  }
+  return next;
+};
+
 const buildCatalogDelta = (
   kind: SoridrawCatalogKind,
   previous: SoridrawCatalogSnapshot,
@@ -983,9 +1020,10 @@ const buildCatalogDelta = (
 
   // A UI/cache list is never deletion authority. It may be partial. Only explicit
   // mutation tombstones may remove rows from the full server-proven catalog.
-  for (const item of projectedItems) {
-    const id = String(item.id);
+  for (const projected of projectedItems) {
+    const id = String(projected.id);
     const prior = previousById.get(id);
+    const item = kind === 'musicNote' ? resolveMusicNoteCatalogRow(prior, projected, confirmed.has(id)) : projected;
     // A successful exact-item canonical mutation must not vanish because
     // local IndexedDB already had the same row while shared R2 missed it.
     if (!prior || stableItemHash(prior) !== stableItemHash(item) || confirmed.has(id)) {
@@ -1224,9 +1262,11 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
       if (incomingIds.has(id)) { confirmed.add(id); stagedConfirmed = true; }
     }
   }
+  const incomingConfirmed = new Set(options.confirmedChangedIds || []);
   for (const item of normalizedIncoming) {
     const id = String(item.id);
-    byId.set(id, item);
+    // A later list write must not replace a newer row still waiting to publish.
+    byId.set(id, kind === 'musicNote' ? resolveMusicNoteCatalogRow(byId.get(id), item, incomingConfirmed.has(id)) : item);
     deleted.delete(id);
   }
   for (const id of options.deletedIds || []) {

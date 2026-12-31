@@ -13418,6 +13418,9 @@ const toggleCycleVariantSelection = (
         operation: isTrashRestore ? 'restore' : 'update',
         lyricHistoryChanged: lyricExpectedFingerprint !== undefined,
         trashCatalogChanged: isTrashMove,
+        // The list title comes from the Catalog; publish the committed title now
+        // instead of waiting for a page exit that a closed tab never reaches.
+        titleCatalogChanged: Boolean(currentFavorite) && hasMusicNoteTitleRevisionKeys(updates),
         // Only an exact, canonical-confirmed swatch edit stages a Catalog
         // color upsert. Keep the existing 'update' RTDB operation unchanged.
         colorCatalogChanged: Boolean(currentFavorite)

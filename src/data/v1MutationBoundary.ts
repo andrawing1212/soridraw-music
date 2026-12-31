@@ -62,6 +62,8 @@ export interface V1MutationBoundaryContext {
   syncItem?: unknown;
   // Set only for an exact color-only change to a known Music Note row.
   colorCatalogChanged?: boolean;
+  // A canonical-confirmed title edit of one exact Music Note document.
+  titleCatalogChanged?: boolean;
   // Exact, successfully committed move to Trash; no list-derived deletion.
   trashCatalogChanged?: boolean;
   // Only a committed exact lyric-version mutation needs an open-detail refresh.

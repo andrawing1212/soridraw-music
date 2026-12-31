@@ -1252,6 +1252,14 @@ const stageCommittedMusicNoteExactItem = (
     }
     return;
   }
+  // A committed Suno link/cover edit publishes only those fields of this one row.
+  if (context.operation === 'update' && context.mediaCatalogChanged === true && context.titleCatalogChanged !== true) {
+    const id = documentIds[0] || '';
+    const row = id && String(source.firestoreId || source.id || '') === id
+      ? projectCatalogItemForSync('musicNote', { ...source, uid: context.uid }) : null;
+    if (row) scheduleCatalogSnapshotPublishIfDirty('musicNote', context.uid, [], { repairs: [{ insert: false, row, media: true }] });
+    return;
+  }
   if (context.operation !== 'save' && context.operation !== 'restore'
     && !(context.operation === 'update' && context.titleCatalogChanged === true)) return;
   const documentId = documentIds[0] || resultDocumentId(result);

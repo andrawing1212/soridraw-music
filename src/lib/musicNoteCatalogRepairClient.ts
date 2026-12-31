@@ -2,7 +2,7 @@
 import { db } from '../firebase';
 import { doc, getDocFromServer } from './firestoreMeasured';
 import { createMusicNoteCatalogRepair } from './musicNoteCatalogRepair';
-import { publishCanonicalMusicNoteCatalogRows, readCatalogSnapshotFromLocalCache } from './userDataEngine';
+import { isMusicNoteCoverOnlyOnThisDevice, publishCanonicalMusicNoteCatalogRows, readCatalogSnapshotFromLocalCache } from './userDataEngine';
 
 export const repairMusicNoteCatalogRows = createMusicNoteCatalogRepair({
   readCatalogRows: async (uid) => (await readCatalogSnapshotFromLocalCache('musicNote', uid))?.items ?? null,
@@ -11,4 +11,5 @@ export const repairMusicNoteCatalogRows = createMusicNoteCatalogRepair({
     return snapshot.exists() ? snapshot.data() : null;
   },
   publish: publishCanonicalMusicNoteCatalogRows,
+  isCoverUnpublished: isMusicNoteCoverOnlyOnThisDevice,
 });

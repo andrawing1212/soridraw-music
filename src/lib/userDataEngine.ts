@@ -55,7 +55,10 @@ type CatalogPublishOptions = {
 };
 
 // Never part of the staged rows: applied on top of whatever row is being sent.
-type CatalogTitleRepair = { insert: boolean; row: any };
+// `media` entries carry only the Suno link/cover fields of one confirmed write.
+type CatalogTitleRepair = { insert: boolean; row: any; media?: boolean };
+
+const catalogRepairKey = (repair: CatalogTitleRepair): string => `${repair.media ? 'media' : 'title'}:${repair.row.id}`;
 
 type CatalogDelta = {
   schemaVersion: 4;
@@ -245,7 +248,7 @@ const restoreCatalogPending519 = (kind: SoridrawCatalogKind, uid: string): Catal
       confirmedInflated: (Array.isArray(stored.confirmedInflated) ? stored.confirmedInflated : [])
         .filter((entry: unknown) => typeof entry === 'string'),
       repairs: (Array.isArray(stored.repairs) ? stored.repairs.slice(0, CATALOG_DELTA_MAX_CHANGES) : [])
-        .flatMap((repair: any) => normalizeCatalogItems(kind, [repair?.row]).map((row) => ({ insert: repair.insert === true, row }))),
+        .flatMap((repair: any) => normalizeCatalogItems(kind, [repair?.row]).map((row) => ({ insert: repair.insert === true, row, ...(repair.media === true ? { media: true } : {}) }))),
       committedRowIds: (Array.isArray(stored.committedRowIds) ? stored.committedRowIds : [])
         .filter((id: unknown) => typeof id === 'string'),
     };
@@ -411,6 +414,10 @@ const writeMusicNoteMediaOverlays = (
   } catch {}
 };
 
+// Rows whose cover this device only has in its own overlay: the Catalog copy it read did not carry it.
+const overlayOnlyMusicNoteCovers = new Set<string>();
+export const isMusicNoteCoverOnlyOnThisDevice = (uid: string, id: string): boolean => overlayOnlyMusicNoteCovers.has(`${uid}:${id}`);
+
 const applyMusicNoteMediaOverlaysToSnapshot = (
   uid: string,
   snapshot: SoridrawCatalogSnapshot,
@@ -448,6 +455,7 @@ const applyMusicNoteMediaOverlaysToSnapshot = (
     }
 
     changed = true;
+    if (record.patch.sunoCoverUrl && !item?.sunoCoverUrl) overlayOnlyMusicNoteCovers.add(`${uid}:${id}`);
     return { ...item, ...record.patch };
   });
 
@@ -1094,6 +1102,17 @@ const applyCanonicalTitle = (current: any, repaired: any): any => {
   return next;
 };
 
+// Only the media fields move; the rest of the Catalog row is left to its own writers.
+const applyCommittedMedia = (current: any, media: any): any => {
+  if (getMusicNoteMediaVersion(current) > getMusicNoteMediaVersion(media)) return current;
+  const next = { ...current };
+  for (const key of MUSIC_NOTE_MEDIA_OVERLAY_KEYS) {
+    if (key in media) next[key] = media[key];
+  }
+  next.updatedAtMs = Math.max(Number(current.updatedAtMs || 0), Number(media.updatedAtMs || 0));
+  return next;
+};
+
 const buildCatalogDelta = (
   kind: SoridrawCatalogKind,
   previous: SoridrawCatalogSnapshot,
@@ -1112,7 +1131,7 @@ const buildCatalogDelta = (
   const previousById = new Map(previous.items.map((item) => [String(item.id), item]));
   const nextById = new Map(previous.items.map((item) => [String(item.id), item]));
   const upserts: any[] = [];
-  const repairedIds = new Set(repairs.map((repair) => String(repair.row.id)));
+  const repairedIds = new Set(repairs.filter((repair) => !repair.media).map((repair) => String(repair.row.id)));
   const committed = new Set(committedRowIds);
 
   // A UI/cache list is never deletion authority. It may be partial. Only explicit
@@ -1132,13 +1151,14 @@ const buildCatalogDelta = (
     }
   }
 
-  for (const { insert, row } of repairs) {
+  for (const { insert, row, media } of repairs) {
     const id = String(row.id);
     const current = nextById.get(id);
     // A listed row that is gone was removed by another device.
     if (!current && !insert) continue;
-    const item = current ? applyCanonicalTitle(current, row) : row;
-    if (current && stableItemHash(current) === stableItemHash(item)) continue;
+    const item = current ? (media ? applyCommittedMedia(current, row) : applyCanonicalTitle(current, row)) : row;
+    // This device's cached row may already show the media the shared Catalog never received.
+    if (current && (media ? item === current : stableItemHash(current) === stableItemHash(item))) continue;
     const staged = upserts.findIndex((upsert) => String(upsert.id) === id);
     if (staged >= 0) upserts[staged] = item;
     else upserts.push(item);
@@ -1396,16 +1416,20 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     for (const stamp of written) folders.add(`${stamp}:${id}`);
     deleted.delete(id);
   }
-  const repairs = new Map((previous?.repairs || []).map((repair) => [String(repair.row.id), repair]));
+  const repairs = new Map((previous?.repairs || []).map((repair) => [catalogRepairKey(repair), repair]));
   // A write of the same row that is newer than the server read replaces the repair.
   for (const item of normalizedIncoming) {
     const id = String(item.id);
-    const repair = repairs.get(id);
-    if (repair && incomingConfirmed.has(id) && Number(item.updatedAtMs || 0) > Number(repair.row.updatedAtMs || 0)) repairs.delete(id);
+    if (!incomingConfirmed.has(id)) continue;
+    for (const key of [`title:${id}`, `media:${id}`]) {
+      const repair = repairs.get(key);
+      if (repair && Number(item.updatedAtMs || 0) > Number(repair.row.updatedAtMs || 0)) repairs.delete(key);
+    }
   }
-  for (const { insert, row } of options.repairs || []) {
+  for (const { insert, row, media } of options.repairs || []) {
     for (const item of normalizeCatalogItems(kind, [row])) {
-      repairs.set(String(item.id), { insert, row: item });
+      const repair = { insert, row: item, ...(media ? { media } : {}) };
+      repairs.set(catalogRepairKey(repair), repair);
       stagedConfirmed = true;
     }
   }
@@ -1416,7 +1440,8 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
     deleted.add(safeId);
     byId.delete(safeId);
     confirmed.delete(safeId);
-    repairs.delete(safeId);
+    repairs.delete(`title:${safeId}`);
+    repairs.delete(`media:${safeId}`);
   }
   const pending: CatalogPendingPublish519 = {
     kind,
@@ -1443,9 +1468,12 @@ export const scheduleCatalogSnapshotPublishIfDirty = (
 };
 
 // #1604: publish exact rows a server read proved; same queue as a committed save.
-export const publishCanonicalMusicNoteCatalogRows = (uid: string, rows: any[], listedIds: string[] = []): void => {
+export const publishCanonicalMusicNoteCatalogRows = (uid: string, rows: any[], listedIds: string[] = [], mediaRows: any[] = []): void => {
   scheduleCatalogSnapshotPublishIfDirty('musicNote', uid, [], {
-    repairs: rows.map((row) => ({ insert: !listedIds.includes(String(row?.firestoreId || row?.id || '').trim()), row })),
+    repairs: [
+      ...rows.map((row) => ({ insert: !listedIds.includes(String(row?.firestoreId || row?.id || '').trim()), row })),
+      ...mediaRows.map((row) => ({ insert: false, row, media: true })),
+    ],
   });
 };
 

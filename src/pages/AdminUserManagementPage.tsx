@@ -285,8 +285,8 @@ const AuthAccountMark = ({ user }: { user: AppUserInfo }) => {
     return (
       <span
         className={cn('text-[18px] font-black tracking-[-0.04em]', isVerified ? 'text-pink-400' : 'text-white')}
-        title={isVerified ? '이메일 인증 회원' : '이메일 미인증 회원'}
-        aria-label={isVerified ? '이메일 인증 회원' : '이메일 미인증 회원'}
+        title={user.emailVerified === undefined ? '이메일 인증 확인 필요' : isVerified ? '이메일 인증 기록' : '미인증 기록'}
+        aria-label={user.emailVerified === undefined ? '이메일 인증 확인 필요' : isVerified ? '이메일 인증 기록' : '미인증 기록'}
       >
         E
       </span>
@@ -307,29 +307,13 @@ const AuthAccountMark = ({ user }: { user: AppUserInfo }) => {
 };
 
 const getRecentActivityAt = (
-  user: Pick<AppUserInfo, 'lastSeenAt' | 'lastLoginAt' | 'lastLogoutAt' | 'forceLogoutAt' | 'adminPresenceState' | 'adminPresenceStateAt'>,
+  user: Pick<AppUserInfo, 'lastSeenAt' | 'lastLoginAt'>,
   livePresence?: LivePresenceSummary
 ) => {
-  const presence = getPresenceState(user, livePresence);
-  let latest = 0;
-
-  if (presence === 'active' || presence === 'away' || presence === 'background') {
-    // A disconnect timestamp is not user activity. Mixing lastSeenAt here caused
-    // idle users to jump from 5 minutes ago back to just now after reconnects.
-    latest = Math.max(
-      livePresence?.lastActivityAt || 0,
-      user.lastSeenAt || 0,
-      user.lastLoginAt || 0
-    );
-  } else if (presence === 'forced') {
-    latest = Math.max(user.forceLogoutAt || 0, user.lastLogoutAt || 0, user.lastSeenAt || 0);
-  } else if (presence === 'loggedOut') {
-    latest = Math.max(user.adminPresenceStateAt || 0, user.lastLogoutAt || 0, livePresence?.lastSeenAt || 0, user.lastSeenAt || 0, user.lastLoginAt || 0);
-  } else {
-    latest = Math.max(user.adminPresenceStateAt || 0, livePresence?.lastSeenAt || 0, user.lastSeenAt || 0, livePresence?.lastActivityAt || 0, user.lastLoginAt || 0);
-  }
-
-  return latest > 0 ? latest : undefined;
+  // Manual overrides and forced logout timestamps describe admin actions,
+  // not activity by the member. Prefer the actual activity/login timestamp.
+  const latest = Math.max(livePresence?.lastActivityAt || 0, user.lastLoginAt || 0);
+  return latest || Math.max(user.lastSeenAt || 0, livePresence?.lastSeenAt || 0) || undefined;
 };
 
 const formatTimestamp = (timestamp?: number) => {
@@ -349,7 +333,7 @@ const formatLastSeen = (timestamp?: number, now = Date.now()) => {
 const toRecordedCount = (value: unknown) =>
   value !== undefined && value !== null && Number.isFinite(Number(value)) ? Number(value) : undefined;
 
-const parseUserDocument = (uid: string, data: Record<string, any>): AppUserInfo => ({
+const parseUserDocument = (uid: string, data: Record<string, any>, confirmedReadAt?: number): AppUserInfo => ({
   uid,
   email: data.email || null,
   displayName: data.displayName || null,
@@ -362,7 +346,8 @@ const parseUserDocument = (uid: string, data: Record<string, any>): AppUserInfo 
   staffRoleUpdatedBy: data.staffRoleUpdatedBy || null,
   accountStatus: (data.accountStatus as AccountStatus) || 'active',
   paymentStatus: (data.paymentStatus as PaymentStatus) || 'none',
-  createdAt: getTimestampMs(data.createdAt || Date.now()),
+  createdAt: getTimestampMs(data.createdAt),
+  adminRecordReadAt: confirmedReadAt,
   lastLoginAt: data.lastLoginAt ? getTimestampMs(data.lastLoginAt) : undefined,
   lastLogoutAt: data.lastLogoutAt ? getTimestampMs(data.lastLogoutAt) : undefined,
   isOnline: Boolean(data.isOnline),
@@ -375,12 +360,10 @@ const parseUserDocument = (uid: string, data: Record<string, any>): AppUserInfo 
   adminPresenceStateBy: data.adminPresenceStateBy || null,
   providerIds: Array.isArray(data.providerIds) ? data.providerIds : [],
   emailVerified: typeof data.emailVerified === 'boolean' ? data.emailVerified : undefined,
-  authDisabled: Boolean(data.authDisabled),
+  authDisabled: typeof data.authDisabled === 'boolean' ? data.authDisabled : undefined,
   authLastSignInAt: data.authLastSignInAt
     ? getTimestampMs(data.authLastSignInAt)
-    : data.lastLoginAt
-      ? getTimestampMs(data.lastLoginAt)
-      : undefined,
+    : undefined,
   authDeleted: Boolean(data.authDeleted),
   authDeletedAt: data.authDeletedAtMs
     ? Number(data.authDeletedAtMs)
@@ -454,13 +437,13 @@ const VerificationBadge = ({ user }: { user: AppUserInfo }) => {
     return <span className="inline-flex items-center gap-1 rounded-full border border-red-400/20 bg-red-400/10 px-2.5 py-1 text-[10px] font-black text-red-300"><BadgeX className="w-3 h-3" />탈퇴됨</span>;
   }
   if (provider === 'google') {
-    return <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-black text-emerald-300"><BadgeCheck className="w-3 h-3" />Google 확인</span>;
+    return <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-black text-emerald-300"><BadgeCheck className="w-3 h-3" />Google 가입 기록</span>;
   }
   if (user.emailVerified === true) {
-    return <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-black text-emerald-300"><BadgeCheck className="w-3 h-3" />이메일 인증</span>;
+    return <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-black text-emerald-300"><BadgeCheck className="w-3 h-3" />이메일 인증 기록</span>;
   }
   if (user.emailVerified === false && (provider === 'email' || provider === 'linked')) {
-    return <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-[10px] font-black text-amber-300"><BadgeX className="w-3 h-3" />미인증</span>;
+    return <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-[10px] font-black text-amber-300"><BadgeX className="w-3 h-3" />미인증 기록</span>;
   }
   return <span className="inline-flex items-center gap-1 rounded-full border border-zinc-400/20 bg-zinc-400/10 px-2.5 py-1 text-[10px] font-black text-zinc-400"><AlertCircle className="w-3 h-3" />확인 필요</span>;
 };
@@ -578,7 +561,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [roleFilter, setRoleFilter] = useState<UserRole | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<AccountStatus | 'all'>('all');
   const [paymentFilter, setPaymentFilter] = useState<PaymentStatus | 'all'>('all');
-  const [presenceFilter, setPresenceFilter] = useState<'all' | 'loggedIn' | 'loggedOut'>('all');
+  const [presenceFilter, setPresenceFilter] = useState<'all' | 'loggedIn' | 'offline' | 'loggedOut' | 'unknown'>('all');
   const [sortBy, setSortBy] = useState<'createdAt' | 'lastLoginAt'>('createdAt');
   const [selectedUser, setSelectedUser] = useState<AppUserInfo | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
@@ -679,7 +662,12 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     if (!forceServer) {
       const cached = readAdminUserListCache(adminUid, sortBy);
       if (cached) {
-        setUsers(cached.users);
+        setUsers(cached.users.map((user) => user.adminRecordReadAt ? user : {
+          ...user,
+          createdAt: 0,
+          authDisabled: undefined,
+          authLastSignInAt: undefined,
+        }));
         setLastUserDoc(null);
         setCachedLastUserUid(cached.lastUserUid);
         setHasMoreUsers(cached.hasMoreUsers);
@@ -696,7 +684,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         orderBy(sortBy, 'desc'),
         limit(ADMIN_PAGE_SIZE)
       ));
-      const nextUsers = snapshot.docs.map((item) => parseUserDocument(item.id, item.data()));
+      const nextUsers = snapshot.docs.map((item) => parseUserDocument(item.id, item.data(), !item.metadata.fromCache && !item.metadata.hasPendingWrites ? Date.now() : undefined));
       const nextLastUserDoc = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
       const nextLastUserUid = nextLastUserDoc?.id || null;
       const nextHasMoreUsers = snapshot.docs.length === ADMIN_PAGE_SIZE;
@@ -736,7 +724,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         startAfter(cursorDoc),
         limit(ADMIN_PAGE_SIZE)
       ));
-      const nextUsers = snapshot.docs.map((item) => parseUserDocument(item.id, item.data()));
+      const nextUsers = snapshot.docs.map((item) => parseUserDocument(item.id, item.data(), !item.metadata.fromCache && !item.metadata.hasPendingWrites ? Date.now() : undefined));
       const merged = new Map(users.map((user) => [user.uid, user]));
       nextUsers.forEach((user) => merged.set(user.uid, user));
       const mergedUsers = Array.from(merged.values());
@@ -828,7 +816,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     const presence = getPresenceState(user, livePresence[user.uid], presenceClock);
     const matchesPresence = presenceFilter === 'all'
       || (presenceFilter === 'loggedIn' && (presence === 'active' || presence === 'away' || presence === 'background'))
-      || (presenceFilter === 'loggedOut' && (presence === 'offline' || presence === 'loggedOut' || presence === 'forced'));
+      || (presenceFilter === 'offline' && presence === 'offline')
+      || (presenceFilter === 'loggedOut' && (presence === 'loggedOut' || presence === 'forced'))
+      || (presenceFilter === 'unknown' && presence === 'unknown');
     const matchesVerification = verificationFilter === 'all'
       || (verificationFilter === 'deleted' && provider === 'deleted')
       || (verificationFilter === 'verified' && provider !== 'deleted' && (provider === 'google' || user.emailVerified === true))
@@ -842,8 +832,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
   const visibleUsers = useMemo(() => filteredUsers.slice(0, visibleCount), [filteredUsers, visibleCount]);
   const presenceTargetUids = useMemo(() => Array.from(new Set([
-    ...(presenceFilter === 'all' ? visibleUsers : usersWithAuth.slice(0, 50)).map((user) => user.uid),
     ...(selectedUser ? [selectedUser.uid] : []),
+    ...(presenceFilter === 'all' ? visibleUsers : usersWithAuth.slice(0, 50)).map((user) => user.uid),
   ])).slice(0, 50), [presenceFilter, selectedUser?.uid, usersWithAuth, visibleUsers]);
   const presenceTargetKey = presenceTargetUids.join('|');
 
@@ -1001,7 +991,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const refreshAfterAction = async (targetUid: string) => {
     const freshSnapshot = await getDoc(doc(db, 'users', targetUid));
     if (freshSnapshot.exists()) {
-      const freshUser = parseUserDocument(targetUid, freshSnapshot.data());
+      const freshUser = parseUserDocument(targetUid, freshSnapshot.data(), !freshSnapshot.metadata.fromCache && !freshSnapshot.metadata.hasPendingWrites ? Date.now() : undefined);
       const nextUsers = users.map((user) => user.uid === targetUid ? freshUser : user);
       setUsers(nextUsers);
       persistUserList(nextUsers, hasMoreUsers, cachedLastUserUid);
@@ -1086,11 +1076,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       alert('자기 자신의 계정 상태는 제한할 수 없습니다.');
       return;
     }
-    const adminCount = usersWithAuth.filter((user) => normalizeStaffRole(user) !== null && !user.authDeleted).length;
-    if (adminCount <= 1 && selectedUser.role === 'admin' && roleChanged && editRole !== 'admin') {
-      alert('마지막 관리자 권한은 해제할 수 없습니다.');
-      return;
-    }
+    // A paginated/cached member list is not an authoritative admin count.
+    // The master-only callable rejects self and any master target on the server.
+    // Keep the master/self guards above; do not infer global staff count here.
     const needsConfirm = roleChanged || statusChanged;
     if (!needsConfirm) {
       void executeUpdate();
@@ -1267,20 +1255,20 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     { label: '불러온 회원', value: stats.total, icon: Users, className: 'text-white' },
     {
       label: presenceCheckedCount > 0 && presenceCheckedCount < stats.total ? `현재 접속 · ${presenceCheckedCount}명 확인` : '현재 접속',
-      value: presenceCheckedCount === 0 && stats.total > 0 ? '미확인' : stats.online,
+      value: presenceSyncError || (presenceCheckedCount === 0 && stats.total > 0) ? '미확인' : stats.online,
       icon: Activity,
       className: 'text-emerald-300',
     },
     { label: 'Google 가입', value: stats.google, icon: BadgeCheck, className: 'text-sky-300' },
     { label: '이메일 가입', value: stats.email, icon: Mail, className: 'text-violet-300' },
-    { label: '이메일 미인증', value: stats.unverified, icon: BadgeX, className: 'text-amber-300' },
+    { label: '미인증 기록', value: stats.unverified, icon: BadgeX, className: 'text-amber-300' },
     { label: '강제 탈퇴', value: stats.deleted, icon: UserRoundX, className: 'text-red-300' },
   ];
 
   return (
     <AdminPageLayout
       title="회원 관리"
-      description="가입 방식, 이메일 인증, 등급과 계정 상태를 한 화면에서 관리합니다."
+      description="회원 정보와 계정 상태를 관리합니다. 상단 집계와 검색은 불러온 회원 기준입니다."
       actions={(
         <div className="flex items-center gap-2">
           <button
@@ -1308,7 +1296,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
             <div className={cn('flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.12em]', className)}>
               <Icon className="w-3.5 h-3.5" />{label}
             </div>
-            <div className="mt-2 text-2xl font-black text-[var(--text-primary)]">{value}<span className="ml-1 text-[10px] text-[var(--text-secondary)]">명</span></div>
+            <div className="mt-2 text-2xl font-black text-[var(--text-primary)]">{value}{typeof value === 'number' && <span className="ml-1 text-[10px] text-[var(--text-secondary)]">명</span>}</div>
           </div>
         ))}
       </section>
@@ -1320,7 +1308,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
             <input
               value={searchTerm}
               onChange={(event) => setSearchTerm(event.target.value)}
-              placeholder="이름, 이메일, UID 검색"
+              placeholder="불러온 회원에서 이름, 이메일, UID 검색"
               className="w-full h-12 rounded-2xl border border-white/10 bg-black/20 pl-11 pr-4 text-sm text-[var(--text-primary)] outline-none transition focus:border-brand-orange/60 focus:bg-black/30"
             />
           </div>
@@ -1351,14 +1339,16 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
               <option value="all">전체 결제 상태</option>
               {Object.entries(PAYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
-            <select value={presenceFilter} onChange={(event) => setPresenceFilter(event.target.value as 'all' | 'loggedIn' | 'loggedOut')} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
+            <select value={presenceFilter} onChange={(event) => setPresenceFilter(event.target.value as typeof presenceFilter)} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
               <option value="all">전체 접속 상태</option>
               <option value="loggedIn">접속·자리비움</option>
+              <option value="offline">오프라인</option>
               <option value="loggedOut">로그아웃</option>
+              <option value="unknown">미확인</option>
             </select>
             <select value={sortBy} onChange={(event) => setSortBy(event.target.value as 'createdAt' | 'lastLoginAt')} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none col-span-2 md:col-span-1">
               <option value="createdAt">가입일순</option>
-              <option value="lastLoginAt">최근 접속순</option>
+              <option value="lastLoginAt">최근 로그인 기록순</option>
             </select>
           </div>
         </div>
@@ -1367,7 +1357,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="inline-flex items-center gap-2 text-emerald-300">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              회원 문서 인증정보 사용 · 전체 Auth 자동조회 없음
+              회원 문서의 인증 기록 · 실시간 Auth 조회 아님
             </span>
             <span className={cn('inline-flex items-center gap-2', presenceSyncError ? 'text-amber-300' : hasPresenceSynced ? 'text-sky-300' : 'text-zinc-300')}>
               {isPresenceSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : presenceSyncError ? <AlertCircle className="w-3.5 h-3.5" /> : hasPresenceSynced ? <Activity className="w-3.5 h-3.5" /> : <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -1519,8 +1509,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                     <div className="mt-4 space-y-3 text-xs">
                       <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">가입 방식</span><ProviderBadge user={selectedUser} /></div>
                       <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">인증 상태</span><VerificationBadge user={selectedUser} /></div>
-                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">Auth 비활성화</span><span className={cn('font-bold', selectedUser.authDisabled ? 'text-red-300' : 'text-emerald-300')}>{selectedUser.authDisabled ? '예' : '아니오'}</span></div>
-                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">최근 Auth 로그인</span><span className="text-right font-bold text-zinc-200">{formatTimestamp(selectedUser.authLastSignInAt)}</span></div>
+                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">Auth 비활성화</span><span className={cn('font-bold', selectedUser.authDisabled === undefined ? 'text-zinc-400' : selectedUser.authDisabled ? 'text-red-300' : 'text-emerald-300')}>{selectedUser.authDisabled === undefined ? '미확인' : selectedUser.authDisabled ? '예' : '아니오'}</span></div>
+                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">최근 Auth 로그인 기록</span><span className="text-right font-bold text-zinc-200">{formatTimestamp(selectedUser.authLastSignInAt)}</span></div>
                       {selectedUser.emailVerificationResetAt && <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">인증 초기화</span><span className="text-right font-bold text-amber-300">{formatTimestamp(selectedUser.emailVerificationResetAt)}</span></div>}
                       {selectedUser.authDeletedAt && <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">강제 탈퇴</span><span className="text-right font-bold text-red-300">{formatTimestamp(selectedUser.authDeletedAt)}</span></div>}
                     </div>
@@ -1528,8 +1518,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
                   <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
                     <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Activity className="w-4 h-4 text-brand-orange" />활동 정보</h3>
+                    <p className="mt-2 text-[10px] font-bold text-zinc-500">회원 문서 확인: {selectedUser.adminRecordReadAt ? formatTimestamp(selectedUser.adminRecordReadAt) : '미확인(기존 캐시)'} · 새로고침으로 갱신</p>
                     <div className="mt-4 grid grid-cols-2 gap-2">
-                      <div className="rounded-2xl bg-black/25 p-3"><span className="text-[10px] font-bold text-zinc-500">가입일</span><p className="mt-1 text-xs font-black text-zinc-200">{formatTimestamp(selectedUser.createdAt)}</p></div>
+                      <div className="rounded-2xl bg-black/25 p-3"><span className="text-[10px] font-bold text-zinc-500">가입일</span><p className="mt-1 text-xs font-black text-zinc-200">{selectedUser.adminRecordReadAt && selectedUser.createdAt ? formatTimestamp(selectedUser.createdAt) : '미확인'}</p></div>
                       <div className="rounded-2xl bg-black/25 p-3">
                         <span className="text-xs font-bold text-zinc-400">최근 활동</span>
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -1548,7 +1539,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Monitor className="w-4 h-4 text-brand-orange" />기기별 접속 현황</h3>
-                      <p className="mt-1.5 text-[10px] font-bold leading-relaxed text-zinc-600">같은 컴퓨터라도 Chrome과 Edge는 각각 표시됩니다. 같은 브라우저의 여러 탭은 하나의 기기로 묶고 열린 탭 수만 따로 보여줍니다.</p>
+                      <p className="mt-1.5 text-[10px] font-bold leading-relaxed text-zinc-600">확인된 브라우저 단위 기록입니다. 같은 컴퓨터의 Chrome과 Edge는 별도로 표시하며, 모든 과거 기기 이력을 보장하지 않습니다.</p>
                     </div>
                     {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="rounded-full border border-sky-400/20 bg-sky-400/10 px-3 py-1 text-[10px] font-black text-sky-300">총 {livePresence[selectedUser.uid].deviceCount}개</span>}
                   </div>

@@ -626,6 +626,8 @@ export interface AppUserInfo {
   accountStatus: AccountStatus;
   paymentStatus: PaymentStatus;
   createdAt: number;
+  // Local admin-list provenance only; never written to the member document.
+  adminRecordReadAt?: number;
   lastLoginAt?: number;
   lastLogoutAt?: number;
   isOnline?: boolean;

@@ -3332,6 +3332,7 @@ const AdminAppSettingsPageLazy = lazy(() => import('./pages/AdminAppSettingsPage
 const AdminSupportPageLazy = lazy(() => import('./pages/AdminSupportPage'));
 const AdminInquiryPageLazy = SUPPORT_INQUIRY_ENABLED ? lazy(() => import('./pages/AdminInquiryPage')) : null;
 const AdminGeminiAuditPageLazy = lazy(() => import('./pages/AdminGeminiAuditPage'));
+const AdminGeminiDiagnosticsPageLazy = lazy(() => import('./pages/AdminGeminiDiagnosticsPage'));
 const MasterPermissionsPageLazy = lazy(() => import('./pages/MasterPermissionsPage'));
 
 const TROT_GENRES = ['traditional-trot', 'semi-trot'];
@@ -24105,9 +24106,11 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             <Route path="/admin/tags" element={<Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/suno-api" element={canAccessAdminPage('sunoApiManagement') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminSunoApiPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/app-settings" element={canAccessAdminPage('appSettings') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminAppSettingsPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/updates" element={canAccessAdminPage('appSettings') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminAppSettingsPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/support" element={canAccessAdminPage('appSettings') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#BBA8CA] animate-spin" /></div>}><AdminSupportPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/inquiries" element={AdminInquiryPageLazy && canAccessAdminPage('userManagement') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen bg-[var(--bg-primary)] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#BBA8CA] animate-spin" /></div>}><AdminInquiryPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
             <Route path="/admin/gemini-audit" element={canAccessAdminPage('geminiAudit') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminGeminiAuditPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
+            <Route path="/admin/gemini-diagnostics" element={canAccessAdminPage('appSettings') ? <AdminSplitRailFrame {...adminRailProps}><Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white">불러오는 중...</div>}><AdminGeminiDiagnosticsPageLazy /></Suspense></AdminSplitRailFrame> : <Navigate to={firstAccessibleAdminPath} replace />} />
           </>
         ) : (
           <>
@@ -24119,6 +24122,8 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             <Route path="/admin/suno-api" element={<Navigate to="/" replace />} />
             <Route path="/admin/app-settings" element={<Navigate to="/" replace />} />
             <Route path="/admin/gemini-audit" element={<Navigate to="/" replace />} />
+            <Route path="/admin/gemini-diagnostics" element={<Navigate to="/" replace />} />
+            <Route path="/admin/updates" element={<Navigate to="/" replace />} />
             <Route path="/admin/support" element={<Navigate to="/" replace />} />
             <Route path="/admin/inquiries" element={<Navigate to="/" replace />} />
           </>

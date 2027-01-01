@@ -110,15 +110,39 @@ jobs:
         if: steps.release.outputs.deployed == 'true'
         run: |
           set -euo pipefail
+          # A new release can take a moment to reach every edge: recheck within one overall time limit.
+          deadline=$((SECONDS + ${VERIFY_TIMEOUT_SECONDS:-300}))
+          interval=${VERIFY_RETRY_INTERVAL_SECONDS:-5}
+          attempt=0
+          verify_file() {
+            local host="$1" urlpath="$2" expected="$3" reason
+            while true; do
+              attempt=$((attempt + 1))
+              rm -f "$RUNNER_TEMP/live-file"
+              if ! curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "https://$host/$urlpath?release=$GITHUB_SHA&attempt=$attempt" -o "$RUNNER_TEMP/live-file"; then
+                reason="request failed"
+              elif ! cmp -s "$expected" "$RUNNER_TEMP/live-file"; then
+                reason="bytes differ"
+              else
+                return 0
+              fi
+              if (( SECONDS >= deadline )); then
+                echo "::error::Live verification FAILED: host=$host file=/$urlpath ($reason)"
+                return 1
+              fi
+              echo "Rechecking: host=$host file=/$urlpath ($reason)"
+              sleep "$interval"
+            done
+          }
+          # Listed into a file first so that a find failure stops the step.
+          find "$RUNNER_TEMP/release/dist" -type f -print0 > "$RUNNER_TEMP/dist-files"
+          test -s "$RUNNER_TEMP/dist-files"
           for host in soridraw.com soridraw.web.app; do
-            curl --retry 4 --retry-all-errors --fail --silent --show-error "https://$host/app-version.json?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-version"
-            cmp "$RUNNER_TEMP/release/dist/app-version.json" "$RUNNER_TEMP/live-version"
-            curl --retry 4 --retry-all-errors --fail --silent --show-error "https://$host/index.html?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-index"
-            cmp "$RUNNER_TEMP/release/dist/index.html" "$RUNNER_TEMP/live-index"
-            while IFS= read -r -d '' file; do
+            verify_file "$host" app-version.json "$RUNNER_TEMP/release/dist/app-version.json"
+            verify_file "$host" index.html "$RUNNER_TEMP/release/dist/index.html"
+            while IFS= read -r -d '' -u 3 file; do
               rel="${file#"$RUNNER_TEMP/release/dist/"}"
               urlpath=$(node -p 'process.argv[1].split("/").map(encodeURIComponent).join("/")' "$rel")
-              curl --fail --silent --show-error --retry 2 "https://$host/$urlpath?release=$GITHUB_SHA" -o "$RUNNER_TEMP/live-file"
-              cmp "$file" "$RUNNER_TEMP/live-file"
-            done < <(find "$RUNNER_TEMP/release/dist" -type f -print0)
+              verify_file "$host" "$urlpath" "$file"
+            done 3< "$RUNNER_TEMP/dist-files"
           done

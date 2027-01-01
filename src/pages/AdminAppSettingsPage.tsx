@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { Compass, FlaskConical, Heart, Home, Library, Loader2, ShieldAlert, SlidersHorizontal, User as UserIcon, Zap } from 'lucide-react';
 import AdminPageLayout from '../components/AdminPageLayout';
 import NotificationAdminSchedule from '../components/NotificationAdminSchedule';
+import MasterOperationsSettingsGroup from '../components/MasterOperationsSettingsGroup';
 import FeatureFlagPanel from '../components/admin/FeatureFlagPanel';
 import { auth, db, functions, httpsCallable } from '../firebase';
 import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
@@ -87,8 +88,13 @@ function SettingsGroupTitle({ children }: { children: React.ReactNode }) {
 
 // SORIDRAW_NAV_PERMISSION_ADMIN_953
 export default function AdminAppSettingsPage() {
-  // /admin/app-settings 와 /admin/updates 가 이 컴포넌트를 함께 쓴다(#1604).
-  const isUpdatesView = useLocation().pathname === '/admin/updates';
+  // 앱 설정의 하위 메뉴 세 경로가 이 컴포넌트를 함께 쓴다(#1604).
+  const { pathname } = useLocation();
+  const isUpdatesView = pathname === '/admin/updates';
+  const isOperationsView = pathname === '/admin/operations';
+  // 마스터 패널은 mount 되면 서버 설정을 읽으므로 운영·성능 설정을 처음 열 때 mount 하고 그 뒤에는 유지한다.
+  const operationsVisited = useRef(false);
+  if (isOperationsView) operationsVisited.current = true;
   const initialNavigationSettings = readStoredNavigationVisibilitySettings();
   const [savedSettings, setSavedSettings] = useState<NavigationVisibilitySettings>(initialNavigationSettings);
   const [draftSettings, setDraftSettings] = useState<NavigationVisibilitySettings>(initialNavigationSettings);
@@ -293,11 +299,11 @@ export default function AdminAppSettingsPage() {
 
   return (
     <AdminPageLayout
-      title={isUpdatesView ? '업데이트 관리' : '앱 설정'}
-      description={isUpdatesView ? '새 기능·새 버전의 상태와 공개 범위를 관리합니다.' : '메뉴 이용 범위, 전체 클리셰, 알림, 진단 표시를 관리합니다.'}
+      title={isUpdatesView ? '업데이트 관리' : isOperationsView ? '운영·성능 설정' : '앱 설정'}
+      description={isUpdatesView ? '새 기능·새 버전의 상태와 공개 범위를 관리합니다.' : isOperationsView ? '운영 주기, 화면 성능, 진단 표시를 관리합니다.' : '메뉴 이용 범위, 전체 클리셰, 알림을 관리합니다.'}
     >
-      {/* 두 탭의 내용을 함께 mount 하고 가리기만 한다: 탭을 오가도 편집값·읽기 횟수가 그대로다. */}
-      <div data-testid="admin-app-settings" hidden={isUpdatesView} className="space-y-5">
+      {/* 하위 탭의 내용을 함께 mount 하고 가리기만 한다: 탭을 오가도 편집값·읽기 횟수가 그대로다. */}
+      <div data-testid="admin-app-settings" hidden={isUpdatesView || isOperationsView} className="space-y-5">
         <SettingsGroupTitle>메뉴·페이지 이용</SettingsGroupTitle>
         <div className="rounded-3xl bg-[var(--bg-secondary)] p-5 shadow-sm md:p-6">
           <div className="mb-5 flex items-start gap-3">
@@ -411,6 +417,21 @@ export default function AdminAppSettingsPage() {
         <SettingsGroupTitle>알림</SettingsGroupTitle>
         <NotificationAdminSchedule />
 
+        {clicheMessage && (
+          <div className="rounded-2xl bg-white/[0.04] px-4 py-3 text-sm font-bold text-[#BBA8CA]">
+            {clicheMessage}
+          </div>
+        )}
+
+        {message && (
+          <div className="rounded-2xl bg-white/[0.04] px-4 py-3 text-sm font-bold text-[#BBA8CA]">
+            {message}
+          </div>
+        )}
+      </div>
+      <div data-testid="admin-operations" hidden={!isOperationsView} className="space-y-5">
+        {operationsVisited.current && <MasterOperationsSettingsGroup />}
+
         <SettingsGroupTitle>진단</SettingsGroupTitle>
 
         <div className="flex items-center justify-between gap-4 rounded-3xl bg-[var(--bg-secondary)] px-5 py-4 shadow-sm md:px-6">
@@ -433,18 +454,6 @@ export default function AdminAppSettingsPage() {
             {cacheDiagnosticsEnabled ? 'ON' : 'OFF'}
           </button>
         </div>
-
-        {clicheMessage && (
-          <div className="rounded-2xl bg-white/[0.04] px-4 py-3 text-sm font-bold text-[#BBA8CA]">
-            {clicheMessage}
-          </div>
-        )}
-
-        {message && (
-          <div className="rounded-2xl bg-white/[0.04] px-4 py-3 text-sm font-bold text-[#BBA8CA]">
-            {message}
-          </div>
-        )}
       </div>
       <div data-testid="admin-updates" hidden={!isUpdatesView}>
         <FeatureFlagPanel navigationSettings={savedSettings} navigationConfirmed={!isLoading && !navigationLoadFailed} />

@@ -12,40 +12,74 @@ type PendingState = {
 
 const states = new Map<string, PendingState>();
 
+// #1604 — 같은 계정의 여러 탭이 한 pending 합계를 각자 메모리에 복사해 두면 같은 증감이
+// 두 번 반영된다. 저장소를 유일한 원본으로 두고, 증감 1건마다 고유 key 를 추가한 뒤
+// 전송 직전에 탭 간 잠금 안에서 가져가며 지운다.
+// keyFor(uid) 는 이전 버전이 남긴 합계 key 이며 가져갈 때 함께 비운다.
 const keyFor = (uid: string) => `${STORAGE_BASE}_${uid}`;
 
-const readPersisted = (uid: string): number => {
-  if (!uid || typeof window === 'undefined') return 0;
+const persistedKeys = (uid: string): string[] => {
+  if (!uid || typeof window === 'undefined') return [];
   try {
-    const value = Number(window.localStorage.getItem(keyFor(uid)) || 0);
-    return Number.isFinite(value) ? Math.trunc(value) : 0;
+    const base = keyFor(uid);
+    const keys: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key === base || key?.startsWith(`${base}:`)) keys.push(key);
+    }
+    return keys;
   } catch {
-    return 0;
+    return [];
   }
-};
-
-const writePersisted = (uid: string, delta: number): void => {
-  if (!uid || typeof window === 'undefined') return;
-  try {
-    if (!delta) window.localStorage.removeItem(keyFor(uid));
-    else window.localStorage.setItem(keyFor(uid), String(Math.trunc(delta)));
-  } catch {}
 };
 
 const ensureState = (uid: string): PendingState => {
   const existing = states.get(uid);
   if (existing) return existing;
-  const next: PendingState = { delta: readPersisted(uid), timer: null, flushing: false };
+  // delta 는 저장소에 남기지 못한 증감만 담는다.
+  const next: PendingState = { delta: 0, timer: null, flushing: false };
   states.set(uid, next);
   return next;
 };
 
+const addPending = (uid: string, safeDelta: number): void => {
+  const state = ensureState(uid);
+  try {
+    const entry = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(`${keyFor(uid)}:${entry}`, String(safeDelta));
+  } catch {
+    state.delta += safeDelta;
+  }
+};
+
+const claimPending = (uid: string): number => {
+  const state = ensureState(uid);
+  let total = state.delta;
+  state.delta = 0;
+  for (const key of persistedKeys(uid)) {
+    try {
+      const value = Number(window.localStorage.getItem(key) || 0);
+      window.localStorage.removeItem(key);
+      if (Number.isFinite(value)) total += Math.trunc(value);
+    } catch {}
+  }
+  return total;
+};
+
+const claimAcrossTabs = async (uid: string): Promise<number> => {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks?.request) return claimPending(uid);
+  return locks.request(keyFor(uid), async () => claimPending(uid));
+};
+
+const hasPending = (uid: string): boolean =>
+  Boolean(ensureState(uid).delta) || persistedKeys(uid).length > 0;
+
 const schedule = (uid: string): void => {
   const state = ensureState(uid);
   if (state.timer) clearTimeout(state.timer);
-  if (!state.delta) {
+  if (!hasPending(uid)) {
     state.timer = null;
-    writePersisted(uid, 0);
     return;
   }
   state.timer = setTimeout(() => {
@@ -58,39 +92,35 @@ export const queueMusicNoteFavoriteCountDelta = (uid: string, delta: number): vo
   const safeUid = String(uid || '').trim();
   const safeDelta = Math.trunc(Number(delta || 0));
   if (!safeUid || !safeDelta) return;
-  const state = ensureState(safeUid);
-  state.delta += safeDelta;
-  writePersisted(safeUid, state.delta);
+  addPending(safeUid, safeDelta);
   schedule(safeUid);
 };
 
 export const resumeMusicNoteFavoriteCountDelta = (uid: string): void => {
   const safeUid = String(uid || '').trim();
   if (!safeUid) return;
-  const state = ensureState(safeUid);
-  if (state.delta) schedule(safeUid);
+  if (hasPending(safeUid)) schedule(safeUid);
 };
 
 export const flushMusicNoteFavoriteCountDelta = async (uid: string): Promise<void> => {
   const safeUid = String(uid || '').trim();
   if (!safeUid) return;
   const state = ensureState(safeUid);
-  if (state.flushing || !state.delta) return;
+  if (state.flushing) return;
 
-  const captured = state.delta;
-  state.delta -= captured;
-  writePersisted(safeUid, state.delta);
   state.flushing = true;
+  let captured = 0;
 
   try {
-    await updateDoc(doc(db, 'users', safeUid), { favoriteCount: increment(captured) });
+    captured = await claimAcrossTabs(safeUid);
+    // 다른 탭이 이미 가져갔거나 순증감이 0이면 쓰지 않는다.
+    if (captured) await updateDoc(doc(db, 'users', safeUid), { favoriteCount: increment(captured) });
   } catch (error) {
-    state.delta += captured;
-    writePersisted(safeUid, state.delta);
+    if (captured) addPending(safeUid, captured);
     console.warn('Music Note favoriteCount batch flush failed; keeping local pending delta.', error);
   } finally {
     state.flushing = false;
-    if (state.delta) schedule(safeUid);
+    if (hasPending(safeUid)) schedule(safeUid);
   }
 };
 

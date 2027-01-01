@@ -96,7 +96,7 @@ const LONG_INACTIVE_DAYS = 180;
 const DORMANT_DAYS = 365;
 const OFFLINE_TO_LOGGED_OUT_MS = 2 * 24 * 60 * 60 * 1000;
 
-type PresenceState = 'active' | 'away' | 'background' | 'offline' | 'loggedOut' | 'forced';
+type PresenceState = 'active' | 'away' | 'background' | 'offline' | 'loggedOut' | 'forced' | 'unknown';
 type PresenceDisplayMode = 'ready' | 'checking' | 'error';
 
 type DevicePresenceSummary = {
@@ -143,6 +143,30 @@ const EMPTY_CONFIRM: ConfirmState = {
   tone: 'brand',
   onConfirm: () => undefined,
 };
+
+type EditForm = {
+  role: UserRole;
+  accountStatus: AccountStatus;
+  paymentStatus: PaymentStatus;
+  planName: string;
+  adminMemo: string;
+};
+
+const toEditForm = (user: AppUserInfo): EditForm => ({
+  role: user.role,
+  accountStatus: user.accountStatus,
+  paymentStatus: user.paymentStatus || 'none',
+  planName: user.planName || '',
+  adminMemo: user.adminMemo || '',
+});
+
+// 화면을 연 시점과 달라진 항목만 돌려준다. 손대지 않은 값은 목록 캐시가 오래됐을 수 있어 다시 쓰지 않는다.
+const getChangedSettings = (baseline: EditForm, current: EditForm): Partial<EditForm> =>
+  Object.fromEntries(
+    (Object.keys(current) as (keyof EditForm)[])
+      .filter((key) => current[key] !== baseline[key])
+      .map((key) => [key, current[key]])
+  ) as Partial<EditForm>;
 
 const getDayDiff = (timestamp?: number, now = Date.now()) => {
   if (!timestamp) return 0;
@@ -200,6 +224,10 @@ const getPresenceState = (
   const effectiveOverride = getEffectiveAdminPresenceOverride(user, livePresence);
   if (effectiveOverride === 'loggedOut') return 'loggedOut';
   if (effectiveOverride === 'offline') return 'offline';
+
+  // #1604: 실시간 접속을 조회하지 않은 회원은 오프라인·로그아웃으로 추정하지 않는다.
+  // 서버가 남긴 강제 로그아웃 기록만 그대로 보여준다.
+  if (!livePresence) return isForceLoggedOut(user) ? 'forced' : 'unknown';
 
   // Real-time presence wins only when it is newer than an administrator's
   // manual correction. This prevents a stale ghost tab from blocking the
@@ -318,6 +346,9 @@ const formatLastSeen = (timestamp?: number, now = Date.now()) => {
   return new Date(timestamp).toLocaleDateString('ko-KR');
 };
 
+const toRecordedCount = (value: unknown) =>
+  value !== undefined && value !== null && Number.isFinite(Number(value)) ? Number(value) : undefined;
+
 const parseUserDocument = (uid: string, data: Record<string, any>): AppUserInfo => ({
   uid,
   email: data.email || null,
@@ -367,8 +398,8 @@ const parseUserDocument = (uid: string, data: Record<string, any>): AppUserInfo 
   planExpireAt: data.planExpireAt ? getTimestampMs(data.planExpireAt) : undefined,
   nextBillingAt: data.nextBillingAt ? getTimestampMs(data.nextBillingAt) : undefined,
   lastPaymentAt: data.lastPaymentAt ? getTimestampMs(data.lastPaymentAt) : undefined,
-  songGeneratedCount: Number(data.songGeneratedCount || 0),
-  favoriteCount: Number(data.favoriteCount || 0),
+  songGeneratedCount: toRecordedCount(data.songGeneratedCount),
+  favoriteCount: toRecordedCount(data.favoriteCount),
   adminMemo: data.adminMemo || '',
 });
 
@@ -452,6 +483,7 @@ const PresenceBadge = ({ user, livePresence, displayMode = 'ready' }: { user: Ap
     offline: { label: '오프라인', className: 'text-zinc-300' },
     loggedOut: { label: '로그아웃', className: 'text-zinc-500' },
     forced: { label: '강제 로그아웃', className: 'text-red-400' },
+    unknown: { label: '미확인', className: 'text-zinc-500' },
   };
   const current = config[presence];
   return <span className={cn('inline-flex items-center gap-2 text-xs md:text-sm font-black', current.className)}><span className="w-2 h-2 rounded-full bg-current" />{current.label}</span>;
@@ -462,6 +494,14 @@ const DevicePresenceList = ({ user, livePresence, now, backendSchemaReady }: { u
   const devices = livePresence?.devices || [];
   const overallPresence = getPresenceState(user, livePresence, now);
 
+  if (devices.length === 0 && !livePresence) {
+    return (
+      <div className="rounded-2xl border border-dashed border-white/10 bg-black/20 px-4 py-5 text-center">
+        <p className="text-xs font-black text-zinc-300">접속 상태를 아직 확인하지 못했습니다.</p>
+      </div>
+    );
+  }
+
   if (devices.length === 0) {
     return (
       <div className={cn('rounded-2xl border border-dashed bg-black/20 px-4 py-5 text-center', backendSchemaReady ? 'border-white/10' : 'border-amber-400/20')}>
@@ -470,7 +510,7 @@ const DevicePresenceList = ({ user, livePresence, now, backendSchemaReady }: { u
         </p>
         <p className="mt-1 text-[10px] font-bold text-zinc-600">
           {backendSchemaReady
-            ? '이 버전 적용 후 회원이 다시 접속하면 브라우저별 기록이 자동으로 쌓입니다.'
+            ? '지난 기기 이력은 저장하지 않습니다. 접속이 확인되는 동안에만 표시됩니다.'
             : 'getAdminPresence Function과 Realtime Database Rules를 먼저 배포한 뒤 다시 확인해주세요.'}
         </p>
       </div>
@@ -494,6 +534,7 @@ const DevicePresenceList = ({ user, livePresence, now, backendSchemaReady }: { u
           offline: { label: '오프라인', className: 'text-zinc-300', dot: 'bg-zinc-500' },
           loggedOut: { label: '로그아웃', className: 'text-zinc-500', dot: 'bg-zinc-600' },
           forced: { label: '강제 로그아웃', className: 'text-red-300', dot: 'bg-red-400' },
+          unknown: { label: '미확인', className: 'text-zinc-500', dot: 'bg-zinc-600' },
         };
         const current = config[effectiveState];
         const DeviceIcon = device.deviceType === 'mobile' ? Smartphone : device.deviceType === 'tablet' ? Tablet : Monitor;
@@ -547,7 +588,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [editPlanName, setEditPlanName] = useState('');
   const [editMemo, setEditMemo] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'success' | 'unchanged' | 'error'>('idle');
   const [activeAdminAction, setActiveAdminAction] = useState<AdminAction>(null);
   const [actionResult, setActionResult] = useState<{ success: boolean; message: string } | null>(null);
   const [confirmModal, setConfirmModal] = useState<ConfirmState>(EMPTY_CONFIRM);
@@ -571,6 +612,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [visibleCount, setVisibleCount] = useState(ADMIN_PAGE_SIZE);
   const presenceRequestInFlightRef = useRef(false);
   const detailHistoryRef = useRef(false);
+  const editBaselineRef = useRef<EditForm | null>(null);
 
   useEffect(() => {
     if (isAdminProp !== undefined) setIsAdmin(isAdminProp);
@@ -911,7 +953,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     if (user.authDeleted || user.authDeletedAt) return { label: '탈퇴됨', className: 'text-red-300', dot: 'bg-red-400' };
     const effectivePresence = getPresenceState(user, livePresence[user.uid], presenceClock);
     if (effectivePresence === 'forced') return { label: '강제 로그아웃', className: 'text-red-300', dot: 'bg-red-400' };
-    const inactiveDays = getDayDiff(user.lastLoginAt, presenceClock);
+    const isConnected = effectivePresence === 'active' || effectivePresence === 'away' || effectivePresence === 'background';
+    const inactiveDays = isConnected ? 0 : getDayDiff(user.lastLoginAt, presenceClock);
     if (inactiveDays >= DORMANT_DAYS) return { label: '휴면회원', className: 'text-red-300', dot: 'bg-red-400' };
     if (inactiveDays >= LONG_INACTIVE_DAYS) return { label: '장기 미접속', className: 'text-orange-300', dot: 'bg-orange-400' };
     if (user.accountStatus === 'banned') return { label: '정지', className: 'text-red-300', dot: 'bg-red-400' };
@@ -919,16 +962,36 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   };
 
   const openDetail = (user: AppUserInfo) => {
+    const form = toEditForm(user);
+    editBaselineRef.current = form;
     setSelectedUser(user);
-    setEditRole(user.role);
-    setEditStatus(user.accountStatus);
-    setEditPaymentStatus(user.paymentStatus || 'none');
-    setEditPlanName(user.planName || '');
-    setEditMemo(user.adminMemo || '');
+    setEditRole(form.role);
+    setEditStatus(form.accountStatus);
+    setEditPaymentStatus(form.paymentStatus);
+    setEditPlanName(form.planName);
+    setEditMemo(form.adminMemo);
     setSaveStatus('idle');
     setActionResult(null);
     setIsDetailOpen(true);
   };
+
+  // 서버에서 다시 읽은 값은 관리자가 손대지 않은 입력칸에만 반영한다.
+  const syncEditForm = (freshUser: AppUserInfo) => {
+    const baseline = editBaselineRef.current;
+    if (!baseline) return;
+    const fresh = toEditForm(freshUser);
+    editBaselineRef.current = fresh;
+    setEditRole((value) => value === baseline.role ? fresh.role : value);
+    setEditStatus((value) => value === baseline.accountStatus ? fresh.accountStatus : value);
+    setEditPaymentStatus((value) => value === baseline.paymentStatus ? fresh.paymentStatus : value);
+    setEditPlanName((value) => value === baseline.planName ? fresh.planName : value);
+    setEditMemo((value) => value === baseline.adminMemo ? fresh.adminMemo : value);
+  };
+
+  const getPendingChanges = () => getChangedSettings(
+    editBaselineRef.current || toEditForm(selectedUser!),
+    { role: editRole, accountStatus: editStatus, paymentStatus: editPaymentStatus, planName: editPlanName, adminMemo: editMemo },
+  );
 
   const closeConfirm = () => {
     setConfirmModal(EMPTY_CONFIRM);
@@ -943,6 +1006,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       setUsers(nextUsers);
       persistUserList(nextUsers, hasMoreUsers, cachedLastUserUid);
       setSelectedUser(freshUser);
+      syncEditForm(freshUser);
     }
   };
 
@@ -952,9 +1016,15 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     setSaveStatus('idle');
     closeConfirm();
     try {
+      const changes = getPendingChanges();
+      if (Object.keys(changes).length === 0) {
+        setSaveStatus('unchanged');
+        return;
+      }
+      const roleChanged = changes.role !== undefined;
       const selectedStaffRole = normalizeStaffRole(selectedUser);
-      const promotedToAdmin = currentAdminIsMaster && selectedStaffRole !== 'master' && editRole === 'admin' && selectedStaffRole !== 'admin';
-      const demotedFromAdmin = currentAdminIsMaster && selectedStaffRole === 'admin' && editRole !== 'admin';
+      const promotedToAdmin = roleChanged && currentAdminIsMaster && selectedStaffRole !== 'master' && editRole === 'admin' && selectedStaffRole !== 'admin';
+      const demotedFromAdmin = roleChanged && currentAdminIsMaster && selectedStaffRole === 'admin' && editRole !== 'admin';
 
       if (promotedToAdmin || demotedFromAdmin) {
         const callable = httpsCallable(functions, 'masterSetAdminAccess');
@@ -971,16 +1041,12 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         if (masterUid) removeAdminStaffListCache(masterUid);
       }
 
-      const updates: Record<string, unknown> = {
-        accountStatus: editStatus,
-        paymentStatus: editPaymentStatus,
-        planName: editPlanName,
-        adminMemo: editMemo,
-      };
-      if (!promotedToAdmin) updates.role = editRole;
+      const updates: Record<string, unknown> = { ...changes };
+      if (promotedToAdmin) delete updates.role;
 
-      const userControlChanged = editRole !== selectedUser.role || editStatus !== selectedUser.accountStatus;
-      await updateDoc(doc(db, 'users', selectedUser.uid), updates);
+      const userControlChanged = roleChanged || changes.accountStatus !== undefined;
+      if (Object.keys(updates).length > 0) await updateDoc(doc(db, 'users', selectedUser.uid), updates);
+      editBaselineRef.current = { role: editRole, accountStatus: editStatus, paymentStatus: editPaymentStatus, planName: editPlanName, adminMemo: editMemo };
       if (userControlChanged) {
         const signalControlRevision = httpsCallable(functions, 'adminSignalUserControlRevision');
         void signalControlRevision({ targetUid: selectedUser.uid, reason: 'admin-user-settings' }).catch((error) => {
@@ -1001,28 +1067,31 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     if (!selectedUser || selectedUser.authDeleted) return;
     const isSelf = auth.currentUser?.uid === selectedUser.uid;
     const selectedStaffRole = normalizeStaffRole(selectedUser);
+    const changes = getPendingChanges();
+    const roleChanged = changes.role !== undefined;
+    const statusChanged = changes.accountStatus !== undefined;
     if (selectedStaffRole && !currentAdminIsMaster) {
       alert('마스터·관리자 계정은 마스터만 수정할 수 있습니다.');
       return;
     }
-    if (selectedStaffRole === 'master' && (editRole !== selectedUser.role || editStatus !== selectedUser.accountStatus)) {
+    if (selectedStaffRole === 'master' && (roleChanged || statusChanged)) {
       alert('마스터 계정의 등급과 계정 상태는 변경할 수 없습니다.');
       return;
     }
-    if (isSelf && selectedUser.role === 'admin' && editRole !== 'admin') {
+    if (isSelf && selectedUser.role === 'admin' && roleChanged && editRole !== 'admin') {
       alert('자기 자신의 관리자 권한은 해제할 수 없습니다.');
       return;
     }
-    if (isSelf && editStatus !== 'active') {
+    if (isSelf && statusChanged && editStatus !== 'active') {
       alert('자기 자신의 계정 상태는 제한할 수 없습니다.');
       return;
     }
     const adminCount = usersWithAuth.filter((user) => normalizeStaffRole(user) !== null && !user.authDeleted).length;
-    if (adminCount <= 1 && selectedUser.role === 'admin' && editRole !== 'admin') {
+    if (adminCount <= 1 && selectedUser.role === 'admin' && roleChanged && editRole !== 'admin') {
       alert('마지막 관리자 권한은 해제할 수 없습니다.');
       return;
     }
-    const needsConfirm = editRole !== selectedUser.role || editStatus !== selectedUser.accountStatus;
+    const needsConfirm = roleChanged || statusChanged;
     if (!needsConfirm) {
       void executeUpdate();
       return;
@@ -1192,9 +1261,16 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       && !selectedUser.authDeletedAt
   );
 
+  const presenceCheckedCount = usersWithAuth.filter((user) => livePresence[user.uid]).length;
+
   const metricCards = [
     { label: '불러온 회원', value: stats.total, icon: Users, className: 'text-white' },
-    { label: '현재 접속', value: stats.online, icon: Activity, className: 'text-emerald-300' },
+    {
+      label: presenceCheckedCount > 0 && presenceCheckedCount < stats.total ? `현재 접속 · ${presenceCheckedCount}명 확인` : '현재 접속',
+      value: presenceCheckedCount === 0 && stats.total > 0 ? '미확인' : stats.online,
+      icon: Activity,
+      className: 'text-emerald-300',
+    },
     { label: 'Google 가입', value: stats.google, icon: BadgeCheck, className: 'text-sky-300' },
     { label: '이메일 가입', value: stats.email, icon: Mail, className: 'text-violet-300' },
     { label: '이메일 미인증', value: stats.unverified, icon: BadgeX, className: 'text-amber-300' },
@@ -1462,8 +1538,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                           {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="text-[10px] font-bold text-sky-300">{livePresence[selectedUser.uid].deviceCount}개 기기 · 열린 탭 {getEffectiveConnectionCount(selectedUser, livePresence[selectedUser.uid])}개</span>}
                         </div>
                       </div>
-                      <div className="rounded-2xl bg-black/25 p-3"><span className="inline-flex items-center gap-1 text-[10px] font-bold text-zinc-500"><Music className="w-3 h-3" />생성곡</span><p className="mt-1 text-lg font-black text-white">{selectedUser.songGeneratedCount}</p></div>
-                      <div className="rounded-2xl bg-black/25 p-3"><span className="inline-flex items-center gap-1 text-[10px] font-bold text-zinc-500"><Heart className="w-3 h-3" />뮤직노트</span><p className="mt-1 text-lg font-black text-white">{selectedUser.favoriteCount}</p></div>
+                      <div className="rounded-2xl bg-black/25 p-3"><span className="inline-flex items-center gap-1 text-[10px] font-bold text-zinc-500"><Music className="w-3 h-3" />누적 생성(근사)</span><p className="mt-1 text-lg font-black text-white">{selectedUser.songGeneratedCount ?? '미확인'}</p></div>
+                      <div className="rounded-2xl bg-black/25 p-3"><span className="inline-flex items-center gap-1 text-[10px] font-bold text-zinc-500"><Heart className="w-3 h-3" />저장 곡(근사)</span><p className="mt-1 text-lg font-black text-white">{selectedUser.favoriteCount ?? '미확인'}</p></div>
                     </div>
                   </div>
                 </section>
@@ -1544,6 +1620,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                   </div>
                   <div className="mt-4 flex items-center justify-end gap-2">
                     {saveStatus === 'success' && <span className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-300"><CheckCircle2 className="w-3.5 h-3.5" />저장 완료</span>}
+                    {saveStatus === 'unchanged' && <span className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-400"><AlertCircle className="w-3.5 h-3.5" />변경한 항목 없음</span>}
                     {saveStatus === 'error' && <span className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-red-300"><AlertCircle className="w-3.5 h-3.5" />저장 실패</span>}
                     <button onClick={handleUpdateUser} disabled={isSaving} className="inline-flex items-center gap-2 rounded-2xl bg-zinc-100 px-5 py-2.5 text-xs font-black text-zinc-950 hover:bg-white disabled:opacity-40">{isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}설정 저장</button>
                   </div>

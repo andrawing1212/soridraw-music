@@ -4,7 +4,7 @@ import { Activity, Crown, Home, Key, LifeBuoy, Rocket, SlidersHorizontal, Users 
 import { useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../firebase';
 import { SUPPORT_INQUIRY_ENABLED } from '../constants/supportInquiry';
-import { FULL_ADMIN_PERMISSIONS, normalizeAdminPermissions, normalizeStaffRole } from '../constants/adminPermissions';
+import { FULL_ADMIN_PERMISSIONS, SUNO_API_ADMIN_UI_VISIBLE, normalizeAdminPermissions, normalizeStaffRole } from '../constants/adminPermissions';
 import type { AdminPermissionKey, AdminPermissions, StaffRole } from '../types';
 import { cn } from '../lib/utils';
 import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfileCache } from '../lib/userProfileCache';
@@ -15,14 +15,11 @@ type AdminPageLayoutProps = { title: string; description?: string; actions?: Rea
 type AdminLink = { path: string; label: string; permission?: AdminPermissionKey; masterOnly?: boolean };
 type AdminTab = { label: string; icon: React.ElementType; links: AdminLink[] };
 
-// #1604: Suno API 탭만 임시로 숨긴다. 라우트·페이지·권한은 그대로이며 true 로 바꾸면 복원된다.
-const SUNO_API_ADMIN_TAB_VISIBLE: boolean = false;
-
 // 상단 탭 6개(#1604). 링크마다 기존 라우트 권한을 그대로 쓰고, 볼 수 있는 링크가 없으면 탭도 숨긴다.
 const ADMIN_TABS: AdminTab[] = [
   { label: '마스터 권한', icon: Crown, links: [{ path: '/admin/master', label: '마스터 권한', masterOnly: true }] },
   { label: '회원 관리', icon: Users, links: [{ path: '/admin/users', label: '회원 관리', permission: 'userManagement' }] },
-  ...(SUNO_API_ADMIN_TAB_VISIBLE ? [{ label: 'Suno API', icon: Key, links: [{ path: '/admin/suno-api', label: 'Suno API', permission: 'sunoApiManagement' as const }] }] : []),
+  ...(SUNO_API_ADMIN_UI_VISIBLE ? [{ label: 'Suno API', icon: Key, links: [{ path: '/admin/suno-api', label: 'Suno API', permission: 'sunoApiManagement' as const }] }] : []),
   { label: '앱 설정', icon: SlidersHorizontal, links: [{ path: '/admin/app-settings', label: '앱 설정', permission: 'appSettings' }] },
   { label: '업데이트 관리', icon: Rocket, links: [{ path: '/admin/updates', label: '업데이트 관리', permission: 'appSettings' }] },
   {

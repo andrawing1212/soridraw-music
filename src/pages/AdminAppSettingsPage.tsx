@@ -4,6 +4,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from '../lib/firestoreMeasured';
 import { Compass, FlaskConical, Heart, Home, Library, Loader2, ShieldAlert, SlidersHorizontal, User as UserIcon, Zap } from 'lucide-react';
 import AdminPageLayout from '../components/AdminPageLayout';
 import NotificationAdminSchedule from '../components/NotificationAdminSchedule';
+import MasterOperationsSettingsGroup from '../components/MasterOperationsSettingsGroup';
 import FeatureFlagPanel from '../components/admin/FeatureFlagPanel';
 import { auth, db, functions, httpsCallable } from '../firebase';
 import { normalizeClicheTermList } from '../constants/lyricClicheGuard';
@@ -410,6 +411,8 @@ export default function AdminAppSettingsPage() {
 
         <SettingsGroupTitle>알림</SettingsGroupTitle>
         <NotificationAdminSchedule />
+
+        <MasterOperationsSettingsGroup />
 
         <SettingsGroupTitle>진단</SettingsGroupTitle>
 

@@ -3,10 +3,8 @@ import { collection, getDocs, query, where } from '../lib/firestoreMeasured';
 import { httpsCallable } from 'firebase/functions';
 import { CheckCircle2, Compass, Crown, FlaskConical, Loader2, RefreshCw, Save, Search, ShieldCheck } from 'lucide-react';
 import AdminPageLayout from '../components/AdminPageLayout';
-import Stage416LikeBatchMasterPanel from '../components/Stage416LikeBatchMasterPanel';
-import MasterSplitFramePanel from '../components/MasterSplitFramePanel';
 import { readSplitPerfToolVisibility, writeSplitPerfToolVisibility } from '../components/studio/splitPerfDiagnostics';
-import { ADMIN_PERMISSION_DEFINITIONS, FULL_ADMIN_PERMISSIONS, normalizeAdminPermissions, normalizeStaffRole } from '../constants/adminPermissions';
+import { ADMIN_PERMISSION_CARDS, ADMIN_PERMISSION_DEFINITIONS, FULL_ADMIN_PERMISSIONS, normalizeAdminPermissions, normalizeStaffRole } from '../constants/adminPermissions';
 import { cn } from '../lib/utils';
 import { auth, db, functions } from '../firebase';
 import type { AdminPermissions, AppUserInfo, StaffRole } from '../types';
@@ -239,9 +237,6 @@ useEffect(() => {
           </button>
         </div>
 
-        <Stage416LikeBatchMasterPanel />
-        <MasterSplitFramePanel />
-
         {activeTab === 'app-test' ? (
           <div className="rounded-3xl bg-white/[0.035] p-5 md:p-6">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
@@ -347,7 +342,7 @@ useEffect(() => {
                   </div>
 
                   <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {ADMIN_PERMISSION_DEFINITIONS.map((permission) => {
+                    {ADMIN_PERMISSION_CARDS.map((permission) => {
                       const enabled = isMaster || draft[permission.key];
                       return (
                         <button

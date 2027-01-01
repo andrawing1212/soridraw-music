@@ -11,6 +11,8 @@ import './exploreSunoPlayer.css';
 // 공식 embed 재생에 필요한 권한만. same-origin 은 suno.com 자신의 출처(저장소·쿠키)이며 앱 출처가 아니다.
 // 뺀 것: 앱 창 이동(top-navigation)·다운로드·모달·폼 전송.
 const SANDBOX = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+// 최종적으로 재생할 수 없을 때만 보여 주는 안내. 조회·인증 대기 중에는 띄우지 않는다.
+const RETRY_NOTICE = '곡을 다시 재생해 주세요.';
 
 function PublicSongMenuLink({request, close}: {request: Omit<SunoRequest, 'trigger'>; close:()=>void}) {
   const location = useLocation();
@@ -89,7 +91,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     return () => controller.abort();
   }, [short, request]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
-  // Looking up a short link shows the card alone, with a note only once it takes long.
+  // Looking up a short link shows the card alone. The note waits for the final result.
   const resolving = !!short && resolved === undefined;
   const canCollapse = !legacy && canRetainMini && !!target?.frame && !failed;
   // A new request always starts with the official player open. Only an explicit
@@ -99,13 +101,6 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   // This instance is keyed by song, so an earlier song's frame cannot set it.
   const [loaded, setLoaded] = useState(false);
   const framed = !!target?.frame && !failed;
-  const [stalled, setStalled] = useState(false);
-  useEffect(() => {
-    setStalled(false);
-    if (loaded || (legacy && framed)) return;
-    const timer = setTimeout(() => setStalled(true), framed ? 15000 : 8000);
-    return () => clearTimeout(timer);
-  }, [legacy, loaded, framed, request]);
   // Nothing can be played: the card stays, with its controls inert.
   const unavailable = !!target && !framed && !resolving;
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -200,7 +195,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     </div>
     {target?.frame && !failed ? (!collapsed || mayRetainHiddenPlayback(false)) && <div>
       <iframe title={request.title+' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
-    </div> : (!resolving || stalled) && <p role="status">원본을 열어 주세요.</p>}
+    </div> : !resolving && <p role="status">{RETRY_NOTICE}</p>}
   </>;
   return (
     <>
@@ -243,20 +238,20 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
       </div>
       {/* Drawn under the official frame and never takes input: an inert picture
           of the player until the frame's document arrives. */}
-      {!collapsed && target && (!framed || !settled) && <div className="suno-loading" data-note={unavailable || stalled || undefined}>
+      {!collapsed && target && (!framed || !settled) && <div className="suno-loading" data-note={unavailable || undefined}>
         <span className="suno-loading-art" aria-hidden="true">
           {request.coverUrl && <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
         </span>
         <strong>{request.title}</strong>
         <span className="suno-loading-controls" aria-hidden="true"><i/><i/></span>
-        {(unavailable || stalled) && <span className="suno-loading-note" role="status">원본을 열어 주세요.</span>}
+        {unavailable && <span className="suno-loading-note" role="status">{RETRY_NOTICE}</span>}
       </div>}
       {target?.frame && !failed ? (
         <div key="official-suno-frame" className="suno-frame" hidden={collapsed}>
           <iframe className={shown ? 'suno-ready' : undefined} inert={!shown} title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
         </div>
-      ) : !target && <p role="status">지원하지 않는 Suno 링크입니다.</p>}
+      ) : !target && <p role="status">{RETRY_NOTICE}</p>}
     </>
   );
 }

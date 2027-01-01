@@ -92,3 +92,24 @@ test('Explore 로딩 중에만 플레이어 외곽 라운드를 없앤다', asyn
   assert.match(css, /body:has\(\.soridraw-explore-page\) \.suno-dock \.explore-suno:has\(> \.suno-loading\) \{ border-radius:0; \}/);
   assert.match(css, /\.suno-dock \.explore-suno \{ position:relative; border-radius:10px; \}/);
 });
+
+// 실패 안내는 하나뿐이고, 조회·인증 대기 중에는 어떤 분기도 미리 띄우지 않는다 (#1604).
+test('단축 링크 조회 대기 중에는 실패 안내가 없고, 지원하지 않는 링크만 즉시 안내한다', async () => {
+  globalThis.window = { location: { hostname: 'soridraw.com' }, dispatchEvent() {} };
+  const app = await bundle();
+  const render = (props, selected) => renderToStaticMarkup(createElement(app.SunoEmbedPlayer,
+    { request: { id: 't1', title: '합성 곡', selected }, close() {}, ...props }));
+  for (const legacy of [false, true]) {
+    const waiting = render({ legacy }, 'https://suno.com/s/FakeCode');
+    assert.ok(!waiting.includes('role="status"'), 'legacy=' + legacy);
+    const unsupported = render({ legacy }, 'https://example.invalid/x');
+    assert.match(unsupported, /<p role="status">곡을 다시 재생해 주세요\.<\/p>/);
+  }
+});
+
+test('안내 문구는 하나이며 시간 경과만으로 켜지는 분기가 없다', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(path.join(root, 'src/components/explore/ExploreSunoPlayer.tsx'), 'utf8');
+  assert.equal(source.split("'곡을 다시 재생해 주세요.'").length - 1, 1);
+  assert.doesNotMatch(source, /원본을 열어|지원하지 않는 Suno|stalled/);
+});

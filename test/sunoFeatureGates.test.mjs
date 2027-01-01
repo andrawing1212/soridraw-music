@@ -52,6 +52,13 @@ test('hidden client candidate obeys access; publisher can publish every opened s
  }
  for(const key of [LEGACY_EMBED,RESPONSIVE_EMBED,NOTE_EMBED,HIDDEN_EMBED])assert(FEATURE_DISPLAY[key]);
 });
+test('admin screen names every key that Music Note playback also consumes outside its listed parent',()=>{
+ const chain=(registry,key)=>{const out=[];for(let p=registry.find(d=>d.key===key).parent;p;p=registry.find(d=>d.key===p).parent)out.push(p);return out.join('>');};
+ const shared=FEATURE_DEFINITIONS.map(d=>d.key).filter(key=>chain(FEATURE_DEFINITIONS,key)!==chain(NOTE_PLAYER_REGISTRY,key));
+ assert.deepEqual(shared,[LEGACY_EMBED,RESPONSIVE_EMBED,HIDDEN_EMBED]);
+ for(const key of shared) assert.match(FEATURE_DISPLAY[key].usageNote,/뮤직노트/,key);
+ assert.equal(FEATURE_DISPLAY[NOTE_EMBED].usageNote,undefined);
+});
 test('director RC rev9 legacy off, no new keys: every playback gate stays closed',()=>{
  const off=parseFeatureFlagPayload(JSON.stringify({v:1,rev:9,flags:{[LEGACY_EMBED]:'off'}}));
  for(const user of [guest,member,admin]){

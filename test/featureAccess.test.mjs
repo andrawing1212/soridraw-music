@@ -37,7 +37,8 @@ const evaluate = (key, flags, user, extra = {}) => evaluateFeatureAccess({
 test('등록부: 페이지 키·종류별 기본값·부모 구조', () => {
   assert.deepEqual(FEATURE_DEFINITIONS.map((d) => d.key), [
     'page.home', 'page.studio', 'page.musicNote', 'page.library',
-    'page.explore', 'explore.sunoEmbedPlayback', 'page.support', 'page.myPage', 'page.lab',
+    'page.explore', 'explore.sunoEmbedPlayback', 'explore.sunoResponsivePlayer',
+    'musicNote.sunoEmbedPlayback', 'explore.sunoHiddenPlayback', 'page.support', 'page.myPage', 'page.lab',
   ]);
   const keys = new Set(FEATURE_DEFINITIONS.map((d) => d.key));
   assert.equal(keys.size, FEATURE_DEFINITIONS.length);

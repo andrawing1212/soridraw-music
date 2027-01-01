@@ -16,17 +16,18 @@ const slice = (src, from, to) => {
   return src.slice(a, b);
 };
 const code = [
+  slice(page, 'const selectAdminPresenceTargets =', '\nconst PRESENCE_CLOCK_TICK_MS'),
   slice(app, 'export function getTimestampMs(', '\nconst formatGeneratedDateTimeLabel').replace('export function', 'function'),
   slice(page, 'const getRecentActivityAt =', '\nconst formatTimestamp'),
   slice(page, 'const toRecordedCount =', '\nconst StaffBadge ='),
-  'globalThis.api = { parseUserDocument, getRecentActivityAt };',
+  'globalThis.api = { parseUserDocument, getRecentActivityAt, selectAdminPresenceTargets, replaceQueriedPresence };',
 ].join('\n');
 const context = vm.createContext({ normalizeStaffRole: () => null, normalizeAdminPermissions: () => ({}) });
 const javascript = nodeModule.stripTypeScriptTypes
   ? nodeModule.stripTypeScriptTypes(code)
   : (await import('typescript')).default.transpile(code, { target: 7 });
 vm.runInContext(javascript, context);
-const { parseUserDocument, getRecentActivityAt } = context.api;
+const { parseUserDocument, getRecentActivityAt, selectAdminPresenceTargets, replaceQueriedPresence } = context.api;
 
 test('missing date/disabled/Auth login do not fabricate a value from app login', () => {
   const result = parseUserDocument('synthetic', { lastLoginAt: 1000 }, 2000);
@@ -52,8 +53,13 @@ test('legacy cache does not assert fabricated Auth data or today as join date', 
   assert.equal((page.match(/metadata\.fromCache && !.*?metadata\.hasPendingWrites/g) || []).length, 3);
 });
 test('presence selection stays bounded, opening a detail prioritizes its UID and separates offline', () => {
-  assert.match(page, /selectedUser \? \[selectedUser\.uid\]/);
-  assert.match(page, /\]\)\)\.slice\(0, 50\)/);
+  const visible = Array.from({ length: 50 }, (_, i) => 'member' + i);
+  const before = selectAdminPresenceTargets(visible).join('|');
+  assert.equal(selectAdminPresenceTargets(visible, visible[15]).join('|'), before);
+  const selected = selectAdminPresenceTargets(visible, 'another-member');
+  assert.equal(selected.length, 50);
+  assert.ok(selected.includes('another-member'));
+  assert.match(page, /selectAdminPresenceTargets\(/);
   assert.match(page, /presenceFilter === 'offline' && presence === 'offline'/);
   assert.match(page, /presenceFilter === 'unknown' && presence === 'unknown'/);
 });
@@ -64,4 +70,11 @@ test('no paginated last-admin heuristic; existing master guards remain on client
   assert.match(callable, /requireMasterCaller\(request\)/);
   assert.match(callable, /targetUid === requesterUid/);
   assert.match(callable, /getStaffRole\(targetData\) === "master"/);
+});
+
+test('failed/partial presence result clears only the queried stale rows', () => {
+  const old = { a: 'active', b: 'active', c: 'away' };
+  assert.equal(JSON.stringify(replaceQueriedPresence(old, ['a', 'b'], { a: 'offline' })), JSON.stringify({ c: 'away', a: 'offline' }));
+  assert.equal(JSON.stringify(replaceQueriedPresence(old, ['a', 'b'], {})), JSON.stringify({ c: 'away' }));
+  assert.match(page, /replaceQueriedPresence\(previous, targetUids, \{\}\)/);
 });

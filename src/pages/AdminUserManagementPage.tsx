@@ -80,6 +80,17 @@ const PAYMENT_LABELS: Record<PaymentStatus, string> = {
 };
 
 const ADMIN_PAGE_SIZE = 20;
+// Stable set identity: selecting a member already covered by this bounded read
+// must not restart the presence effect or issue an extra server request.
+const selectAdminPresenceTargets = (uids: string[], selectedUid?: string) =>
+  Array.from(new Set([...(selectedUid ? [selectedUid] : []), ...uids])).slice(0, 50).sort();
+
+const replaceQueriedPresence = <T,>(previous: Record<string, T>, queried: string[], next: Record<string, T>) => {
+  const result = { ...previous };
+  for (const uid of queried) delete result[uid];
+  return { ...result, ...next };
+};
+
 const PRESENCE_CLOCK_TICK_MS = 60_000;
 const ADMIN_PRESENCE_REFRESH_STORAGE_KEY = 'soridraw:admin-presence-refresh-ms';
 const ADMIN_PRESENCE_REFRESH_DEFAULT_MS = 60_000;
@@ -831,10 +842,10 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   }, [paymentFilter, presenceFilter, providerFilter, roleFilter, searchTerm, sortBy, statusFilter, verificationFilter]);
 
   const visibleUsers = useMemo(() => filteredUsers.slice(0, visibleCount), [filteredUsers, visibleCount]);
-  const presenceTargetUids = useMemo(() => Array.from(new Set([
-    ...(selectedUser ? [selectedUser.uid] : []),
-    ...(presenceFilter === 'all' ? visibleUsers : usersWithAuth.slice(0, 50)).map((user) => user.uid),
-  ])).slice(0, 50), [presenceFilter, selectedUser?.uid, usersWithAuth, visibleUsers]);
+  const presenceTargetUids = useMemo(() => selectAdminPresenceTargets(
+    (presenceFilter === 'all' ? visibleUsers : usersWithAuth.slice(0, 50)).map((user) => user.uid),
+    selectedUser?.uid,
+  ), [presenceFilter, selectedUser?.uid, usersWithAuth, visibleUsers]);
   const presenceTargetKey = presenceTargetUids.join('|');
 
   const fetchPresence = useCallback(async () => {
@@ -888,7 +899,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           devices,
         };
       });
-      setLivePresence((previous) => ({ ...previous, ...next }));
+      setLivePresence((previous) => replaceQueriedPresence(previous, targetUids, next));
       setPresenceSyncError(null);
       setHasPresenceSynced(true);
       // Use one local clock source so the relative time never moves backward
@@ -896,6 +907,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       setPresenceClock(Date.now());
     } catch (error) {
       console.error('Failed to load Realtime presence:', error);
+      setLivePresence((previous) => replaceQueriedPresence(previous, targetUids, {}));
       setHasPresenceSynced(false);
       setDevicePresenceBackendSchemaReady(false);
       setPresenceSyncError(error?.message || '접속 상태 서버에 연결하지 못했습니다.');

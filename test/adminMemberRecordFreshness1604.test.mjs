@@ -48,9 +48,9 @@ test('manual correction or forced logout timestamp is not member activity', () =
   assert.equal(getRecentActivityAt({ lastLoginAt: 1000, lastSeenAt: 1200, adminPresenceStateAt: 2000, forceLogoutAt: 2100 }, { lastActivityAt: 1100, lastSeenAt: 1800 }), 1100);
   assert.equal(getRecentActivityAt({ adminPresenceStateAt: 2000 }), undefined);
 });
-test('legacy cache does not assert fabricated Auth data or today as join date', () => {
-  assert.match(page, /cached\.users\.map\(\(user\) => user\.adminRecordReadAt \? user : \{[\s\S]*?createdAt: 0,[\s\S]*?authDisabled: undefined,[\s\S]*?authLastSignInAt: undefined/);
-  assert.equal((page.match(/metadata\.fromCache && !.*?metadata\.hasPendingWrites/g) || []).length, 3);
+test('legacy cache preserves recorded join date and does not assert fabricated Auth data', () => {
+  assert.match(page, /cached\.users\.map\(\(user\) => user\.adminRecordReadAt \? user : \{[\s\S]*?authDisabled: undefined,[\s\S]*?authLastSignInAt: undefined/);
+  assert.equal((page.match(/metadata\.fromCache && !.*?metadata\.hasPendingWrites/g) || []).length, 2);
 });
 test('presence selection stays bounded, opening a detail prioritizes its UID and separates offline', () => {
   const visible = Array.from({ length: 50 }, (_, i) => 'member' + i);

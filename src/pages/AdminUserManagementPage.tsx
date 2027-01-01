@@ -1,9 +1,11 @@
+import { createMemberDetailReadSession, replaceSelectedMember, recordedJoinDate, type DetailScope } from '../lib/adminMemberDetailRead1604';
 import { createAdminPresenceRequestGate, getDeviceRecordCounts } from '../lib/adminPresenceRequest1604';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   orderBy,
@@ -581,6 +583,30 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [sortBy, setSortBy] = useState<'createdAt' | 'lastLoginAt'>('createdAt');
   const [selectedUser, setSelectedUser] = useState<AppUserInfo | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const [detailRecordStatus, setDetailRecordStatus] = useState<'idle' | 'loading' | 'ready' | 'error' | 'missing'>('idle');
+  const detailReadSession = useRef(createMemberDetailReadSession());
+  const detailRecordReady = useRef(false);
+  const detailMutationInFlight = useRef(false);
+  const latestUsers = useRef(users);
+  latestUsers.current = users;
+  const detailListSort = useRef(sortBy);
+  detailListSort.current = sortBy;
+  const latestListMeta = useRef({ sortBy, callerUid: auth.currentUser?.uid, hasMoreUsers, lastUserUid: cachedLastUserUid });
+  const listRequestSeq = useRef(0);
+  const closeDetail = () => {
+    detailReadSession.current.close();
+    detailRecordReady.current = false;
+    setIsDetailOpen(false);
+    setSelectedUser(null);
+    setConfirmModal(EMPTY_CONFIRM);
+  };
+  useEffect(() => {
+    closeDetail();
+    return () => {
+      detailReadSession.current.close();
+      detailRecordReady.current = false;
+    };
+  }, [isAdmin, auth.currentUser?.uid]);
   const [editRole, setEditRole] = useState<UserRole>('free');
   const [editStatus, setEditStatus] = useState<AccountStatus>('active');
   const [editPaymentStatus, setEditPaymentStatus] = useState<PaymentStatus>('none');
@@ -691,16 +717,19 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     if (!isAdmin) return;
     const adminUid = auth.currentUser?.uid || '';
     if (!adminUid) return;
+    const listSeq = ++listRequestSeq.current;
 
     if (!forceServer) {
       const cached = readAdminUserListCache(adminUid, sortBy);
       if (cached) {
-        setUsers(cached.users.map((user) => user.adminRecordReadAt ? user : {
+        const cachedRows = cached.users.map((user) => user.adminRecordReadAt ? user : {
           ...user,
-          createdAt: 0,
           authDisabled: undefined,
           authLastSignInAt: undefined,
-        }));
+        });
+        latestUsers.current = cachedRows;
+        latestListMeta.current = { sortBy, callerUid: adminUid, hasMoreUsers: cached.hasMoreUsers, lastUserUid: cached.lastUserUid };
+        setUsers(cachedRows);
         setLastUserDoc(null);
         setCachedLastUserUid(cached.lastUserUid);
         setHasMoreUsers(cached.hasMoreUsers);
@@ -717,10 +746,13 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         orderBy(sortBy, 'desc'),
         limit(ADMIN_PAGE_SIZE)
       ));
+      if (listSeq !== listRequestSeq.current || detailListSort.current !== sortBy || auth.currentUser?.uid !== adminUid) return;
       const nextUsers = snapshot.docs.map((item) => parseUserDocument(item.id, item.data(), !item.metadata.fromCache && !item.metadata.hasPendingWrites ? Date.now() : undefined));
       const nextLastUserDoc = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
       const nextLastUserUid = nextLastUserDoc?.id || null;
       const nextHasMoreUsers = snapshot.docs.length === ADMIN_PAGE_SIZE;
+      latestUsers.current = nextUsers;
+      latestListMeta.current = { sortBy, callerUid: adminUid, hasMoreUsers: nextHasMoreUsers, lastUserUid: nextLastUserUid };
       setUsers(nextUsers);
       setLastUserDoc(nextLastUserDoc);
       setCachedLastUserUid(nextLastUserUid);
@@ -737,11 +769,16 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
   const fetchMoreUsers = useCallback(async () => {
     if (!isAdmin || !hasMoreUsers || isLoadingMore) return;
+    const adminUid = auth.currentUser?.uid;
+    const listSeq = listRequestSeq.current;
+    if (!adminUid) return;
+    const listValid = () => listSeq === listRequestSeq.current && detailListSort.current === sortBy && auth.currentUser?.uid === adminUid;
     setIsLoadingMore(true);
     try {
       let cursorDoc = lastUserDoc;
       if (!cursorDoc && cachedLastUserUid) {
         const cursorSnapshot = await getDoc(doc(db, 'users', cachedLastUserUid));
+        if (!listValid()) return;
         if (!cursorSnapshot.exists()) {
           await fetchUsers(true);
           return;
@@ -758,12 +795,16 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         limit(ADMIN_PAGE_SIZE)
       ));
       const nextUsers = snapshot.docs.map((item) => parseUserDocument(item.id, item.data(), !item.metadata.fromCache && !item.metadata.hasPendingWrites ? Date.now() : undefined));
-      const merged = new Map(users.map((user) => [user.uid, user]));
-      nextUsers.forEach((user) => merged.set(user.uid, user));
+      if (!listValid()) return;
+      const merged = new Map(latestUsers.current.map((user) => [user.uid, user]));
+      // Pagination can overlap after a sort field changes; retain the confirmed existing row.
+      nextUsers.forEach((user) => { if (!merged.has(user.uid)) merged.set(user.uid, user); });
       const mergedUsers = Array.from(merged.values());
       const nextLastUserDoc = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : cursorDoc;
       const nextLastUserUid = nextLastUserDoc?.id || cachedLastUserUid;
       const nextHasMoreUsers = snapshot.docs.length === ADMIN_PAGE_SIZE;
+      latestUsers.current = mergedUsers;
+      latestListMeta.current = { sortBy, callerUid: adminUid, hasMoreUsers: nextHasMoreUsers, lastUserUid: nextLastUserUid };
       setUsers(mergedUsers);
       setLastUserDoc(nextLastUserDoc);
       setCachedLastUserUid(nextLastUserUid);
@@ -790,7 +831,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     window.history.pushState({ modal: 'admin-user-detail' }, '');
     detailHistoryRef.current = true;
     const close = () => {
-      setIsDetailOpen(false);
+      closeDetail();
       detailHistoryRef.current = false;
     };
     const keydown = (event: KeyboardEvent) => {
@@ -811,10 +852,10 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const usersWithAuth = useMemo(() => users, [users]);
 
   useEffect(() => {
-    if (!selectedUser) return;
+    if (!selectedUser || isDetailOpen) return;
     const latest = usersWithAuth.find((user) => user.uid === selectedUser.uid);
     if (latest) setSelectedUser(latest);
-  }, [selectedUser?.uid, usersWithAuth]);
+  }, [selectedUser?.uid, usersWithAuth, isDetailOpen]);
 
   const stats = useMemo(() => {
     let online = 0;
@@ -993,6 +1034,11 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   };
 
   const openDetail = (user: AppUserInfo) => {
+    const callerUid = auth.currentUser?.uid;
+    if (!isAdmin || !callerUid || detailMutationInFlight.current || isSaving || activeAdminAction) return;
+    const scope = detailReadSession.current.open(callerUid, user.uid);
+    if (!scope) return;
+    detailRecordReady.current = false;
     const form = toEditForm(user);
     editBaselineRef.current = form;
     setSelectedUser(user);
@@ -1004,6 +1050,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     setSaveStatus('idle');
     setActionResult(null);
     setIsDetailOpen(true);
+    void refreshMemberDetail(scope);
   };
 
   // 서버에서 다시 읽은 값은 관리자가 손대지 않은 입력칸에만 반영한다.
@@ -1029,20 +1076,51 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     setConfirmText('');
   };
 
-  const refreshAfterAction = async (targetUid: string) => {
-    const freshSnapshot = await getDoc(doc(db, 'users', targetUid));
-    if (freshSnapshot.exists()) {
-      const freshUser = parseUserDocument(targetUid, freshSnapshot.data(), !freshSnapshot.metadata.fromCache && !freshSnapshot.metadata.hasPendingWrites ? Date.now() : undefined);
-      const nextUsers = users.map((user) => user.uid === targetUid ? freshUser : user);
+  const refreshMemberDetail = async (scope: DetailScope) => {
+    const valid = () => detailReadSession.current.matches(scope)
+      && auth.currentUser?.uid === scope.callerUid && presenceScope.current.isAdmin;
+    if (!valid()) return;
+    const ticket = detailReadSession.current.begin(scope);
+    if (ticket === null) return;
+    detailRecordReady.current = false;
+    setDetailRecordStatus('loading');
+    try {
+      const snapshot = await getDocFromServer(doc(db, 'users', scope.targetUid));
+      if (!valid() || !detailReadSession.current.accepts(scope, ticket)) return;
+      if (!snapshot.exists()) { setDetailRecordStatus('missing'); return; }
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
+        setDetailRecordStatus('error'); return;
+      }
+      const freshUser = parseUserDocument(scope.targetUid, snapshot.data(), Date.now());
+      const nextUsers = replaceSelectedMember(latestUsers.current, freshUser);
+      latestUsers.current = nextUsers;
       setUsers(nextUsers);
-      persistUserList(nextUsers, hasMoreUsers, cachedLastUserUid);
+      const meta = latestListMeta.current;
+      if (meta.sortBy === sortBy && detailListSort.current === sortBy && meta.callerUid === scope.callerUid) persistUserList(nextUsers, meta.hasMoreUsers, meta.lastUserUid);
       setSelectedUser(freshUser);
       syncEditForm(freshUser);
+      detailRecordReady.current = true;
+      setDetailRecordStatus('ready');
+    } catch {
+      if (valid() && detailReadSession.current.accepts(scope, ticket)) setDetailRecordStatus('error');
+    } finally {
+      detailReadSession.current.finish(scope, ticket);
     }
   };
 
+  const refreshAfterAction = async (targetUid: string) => {
+    const scope = detailReadSession.current.current();
+    if (scope?.targetUid === targetUid) await refreshMemberDetail(scope);
+  };
+
+  const retryMemberDetail = () => {
+    const scope = detailReadSession.current.current();
+    if (scope && !detailMutationInFlight.current) void refreshMemberDetail(scope);
+  };
+
   const executeUpdate = async () => {
-    if (!selectedUser || selectedUser.authDeleted) return;
+    if (detailMutationInFlight.current || !detailRecordReady.current || !selectedUser || selectedUser.authDeleted) return;
+    detailMutationInFlight.current = true;
     setIsSaving(true);
     setSaveStatus('idle');
     closeConfirm();
@@ -1090,12 +1168,13 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       console.error('Failed to update user:', error);
       setSaveStatus('error');
     } finally {
+      detailMutationInFlight.current = false;
       setIsSaving(false);
     }
   };
 
   const handleUpdateUser = () => {
-    if (!selectedUser || selectedUser.authDeleted) return;
+    if (!detailRecordReady.current || !selectedUser || selectedUser.authDeleted) return;
     const isSelf = auth.currentUser?.uid === selectedUser.uid;
     const selectedStaffRole = normalizeStaffRole(selectedUser);
     const changes = getPendingChanges();
@@ -1136,7 +1215,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   };
 
   const runAdminCallable = async (action: Exclude<AdminAction, null>, functionName: string, payload: Record<string, unknown>, successMessage: string) => {
-    if (!selectedUser) return;
+    if (detailMutationInFlight.current || !detailRecordReady.current || !selectedUser) return;
+    detailMutationInFlight.current = true;
     closeConfirm();
     setActiveAdminAction(action);
     setActionResult(null);
@@ -1155,12 +1235,13 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       console.error(`${functionName} failed:`, error);
       setActionResult({ success: false, message: error?.message || '관리자 작업에 실패했습니다.' });
     } finally {
+      detailMutationInFlight.current = false;
       setActiveAdminAction(null);
     }
   };
 
   const requestPresenceOverride = (state: 'offline' | 'loggedOut' | null) => {
-    if (!selectedUser) return;
+    if (!detailRecordReady.current || !selectedUser) return;
     const label = state === 'offline' ? '오프라인' : state === 'loggedOut' ? '로그아웃' : '자동 판정';
     setConfirmModal({
       isOpen: true,
@@ -1171,7 +1252,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       confirmLabel: '상태 적용',
       tone: 'brand',
       onConfirm: async () => {
-        if (!selectedUser || !auth.currentUser) return;
+        if (detailMutationInFlight.current || !detailRecordReady.current || !selectedUser || !auth.currentUser) return;
+        detailMutationInFlight.current = true;
         closeConfirm();
         setActiveAdminAction('setPresence');
         setActionResult(null);
@@ -1189,6 +1271,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           console.error('Presence override failed:', error);
           setActionResult({ success: false, message: error?.message || '접속 상태 보정에 실패했습니다.' });
         } finally {
+          detailMutationInFlight.current = false;
           setActiveAdminAction(null);
         }
       },
@@ -1516,7 +1599,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
       <AnimatePresence>
         {isDetailOpen && selectedUser && (
-          <div className="fixed inset-0 z-[180] flex items-center justify-center p-3 md:p-6" onClick={() => setIsDetailOpen(false)}>
+          <div className="fixed inset-0 z-[180] flex items-center justify-center p-3 md:p-6" onClick={closeDetail}>
             <motion.div motionScale="popup" className="absolute inset-0 bg-black/75 backdrop-blur-md" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
             <motion.div motionScale="popup"
               initial={{ opacity: 0, y: 24, scale: 0.98 }}
@@ -1539,7 +1622,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                     <p className="mt-1 truncate text-xs font-medium text-zinc-400">{selectedUser.email || selectedUser.authDeletedEmail || '이메일 없음'}</p>
                     <div className="mt-2 flex flex-wrap gap-1.5"><ProviderBadge user={selectedUser} /><VerificationBadge user={selectedUser} /></div>
                   </div>
-                  <button onClick={() => setIsDetailOpen(false)} className="w-10 h-10 rounded-2xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-400 hover:bg-white/10 hover:text-white"><X className="w-5 h-5" /></button>
+                  <button onClick={closeDetail} className="w-10 h-10 rounded-2xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-400 hover:bg-white/10 hover:text-white"><X className="w-5 h-5" /></button>
                 </div>
               </header>
 
@@ -1559,9 +1642,12 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
                   <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
                     <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Activity className="w-4 h-4 text-brand-orange" />활동 정보</h3>
-                    <p className="mt-2 text-[10px] font-bold text-zinc-500">회원 문서 확인: {selectedUser.adminRecordReadAt ? formatTimestamp(selectedUser.adminRecordReadAt) : '미확인(기존 캐시)'} · 새로고침으로 갱신</p>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold text-zinc-400">{detailRecordStatus === 'loading' ? '최신 회원 정보 확인 중 · 기존 기록 표시' : detailRecordStatus === 'ready' ? '회원 정보 확인: ' + formatTimestamp(selectedUser.adminRecordReadAt) : detailRecordStatus === 'missing' ? '회원 문서를 찾을 수 없음 · 기존 기록 표시' : '회원 정보 확인 실패 · 기존 기록 표시'}</span>
+                      <button type="button" onClick={retryMemberDetail} disabled={detailRecordStatus === 'loading' || isSaving || Boolean(activeAdminAction)} className="rounded-xl border border-white/10 px-3 py-1.5 text-[10px] font-bold text-zinc-200 disabled:opacity-40">정보 다시 확인</button>
+                    </div>
                     <div className="mt-4 grid grid-cols-2 gap-2">
-                      <div className="rounded-2xl bg-black/25 p-3"><span className="text-[10px] font-bold text-zinc-500">가입일</span><p className="mt-1 text-xs font-black text-zinc-200">{selectedUser.adminRecordReadAt && selectedUser.createdAt ? formatTimestamp(selectedUser.createdAt) : '미확인'}</p></div>
+                      <div className="rounded-2xl bg-black/25 p-3"><span className="text-[10px] font-bold text-zinc-500">가입일</span><p className="mt-1 text-xs font-black text-zinc-200">{recordedJoinDate(selectedUser.createdAt) ? formatTimestamp(selectedUser.createdAt) : '미확인'}{detailRecordStatus !== 'ready' && recordedJoinDate(selectedUser.createdAt) && <span className="ml-1 text-[9px] text-zinc-500">기존 기록</span>}</p></div>
                       <div className="rounded-2xl bg-black/25 p-3">
                         <span className="text-xs font-bold text-zinc-400">최근 활동</span>
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -1654,7 +1740,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                     {saveStatus === 'success' && <span className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-300"><CheckCircle2 className="w-3.5 h-3.5" />저장 완료</span>}
                     {saveStatus === 'unchanged' && <span className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-400"><AlertCircle className="w-3.5 h-3.5" />변경한 항목 없음</span>}
                     {saveStatus === 'error' && <span className="mr-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-red-300"><AlertCircle className="w-3.5 h-3.5" />저장 실패</span>}
-                    <button onClick={handleUpdateUser} disabled={isSaving} className="inline-flex items-center gap-2 rounded-2xl bg-zinc-100 px-5 py-2.5 text-xs font-black text-zinc-950 hover:bg-white disabled:opacity-40">{isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}설정 저장</button>
+                    <button onClick={handleUpdateUser} disabled={isSaving || Boolean(activeAdminAction) || detailRecordStatus !== 'ready'} className="inline-flex items-center gap-2 rounded-2xl bg-zinc-100 px-5 py-2.5 text-xs font-black text-zinc-950 hover:bg-white disabled:opacity-40">{isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}설정 저장</button>
                   </div>
                 </section>
 
@@ -1667,9 +1753,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                     </div>
                   </div>
                   <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <button onClick={() => requestPresenceOverride(null)} disabled={Boolean(activeAdminAction)} className="flex items-center justify-center gap-2 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-xs font-black text-zinc-300 hover:border-emerald-400/30 hover:text-emerald-300 disabled:opacity-35"><RefreshCw className="w-4 h-4" />자동 판정</button>
-                    <button onClick={() => requestPresenceOverride('offline')} disabled={Boolean(activeAdminAction)} className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-400/20 bg-zinc-400/[0.06] px-4 py-3 text-xs font-black text-zinc-200 hover:border-zinc-300/40 disabled:opacity-35"><Activity className="w-4 h-4" />오프라인 표시</button>
-                    <button onClick={() => requestPresenceOverride('loggedOut')} disabled={Boolean(activeAdminAction)} className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-600/30 bg-zinc-700/20 px-4 py-3 text-xs font-black text-zinc-400 hover:border-zinc-500/50 hover:text-zinc-300 disabled:opacity-35"><LogOut className="w-4 h-4" />로그아웃 표시</button>
+                    <button onClick={() => requestPresenceOverride(null)} disabled={isSaving || Boolean(activeAdminAction) || detailRecordStatus !== 'ready'} className="flex items-center justify-center gap-2 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-xs font-black text-zinc-300 hover:border-emerald-400/30 hover:text-emerald-300 disabled:opacity-35"><RefreshCw className="w-4 h-4" />자동 판정</button>
+                    <button onClick={() => requestPresenceOverride('offline')} disabled={isSaving || Boolean(activeAdminAction) || detailRecordStatus !== 'ready'} className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-400/20 bg-zinc-400/[0.06] px-4 py-3 text-xs font-black text-zinc-200 hover:border-zinc-300/40 disabled:opacity-35"><Activity className="w-4 h-4" />오프라인 표시</button>
+                    <button onClick={() => requestPresenceOverride('loggedOut')} disabled={isSaving || Boolean(activeAdminAction) || detailRecordStatus !== 'ready'} className="flex items-center justify-center gap-2 rounded-2xl border border-zinc-600/30 bg-zinc-700/20 px-4 py-3 text-xs font-black text-zinc-400 hover:border-zinc-500/50 hover:text-zinc-300 disabled:opacity-35"><LogOut className="w-4 h-4" />로그아웃 표시</button>
                   </div>
                   <p className="mt-3 text-[10px] font-bold text-zinc-600">오프라인 상태가 2일을 넘으면 기존 회원을 포함해 자동으로 로그아웃으로 표시됩니다. 실제 인증 세션 종료는 아래 강제 로그아웃을 사용합니다.</p>
                 </section>
@@ -1683,9 +1769,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                     </div>
                   </div>
                   <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <button onClick={requestForceLogout} disabled={Boolean(activeAdminAction) || selectedIsProtected || Boolean(selectedUser.authDeleted || selectedUser.authDeletedAt)} className="flex items-center justify-center gap-2 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-xs font-black text-zinc-200 hover:border-amber-400/30 hover:text-amber-200 disabled:opacity-35"><LogOut className="w-4 h-4" />강제 로그아웃</button>
-                    <button onClick={requestEmailVerificationReset} disabled={Boolean(activeAdminAction) || !canResetEmailVerification} className="flex items-center justify-center gap-2 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-xs font-black text-zinc-200 hover:border-violet-400/30 hover:text-violet-200 disabled:opacity-35"><RotateCcw className="w-4 h-4" />이메일 인증 초기화</button>
-                    <button onClick={requestDeleteUser} disabled={Boolean(activeAdminAction) || selectedIsProtected || Boolean(selectedUser.authDeleted || selectedUser.authDeletedAt)} className="flex items-center justify-center gap-2 rounded-2xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-xs font-black text-red-200 hover:bg-red-400/20 disabled:opacity-35"><Trash2 className="w-4 h-4" />강제 탈퇴</button>
+                    <button onClick={requestForceLogout} disabled={isSaving || detailRecordStatus !== 'ready' || Boolean(activeAdminAction) || selectedIsProtected || Boolean(selectedUser.authDeleted || selectedUser.authDeletedAt)} className="flex items-center justify-center gap-2 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-xs font-black text-zinc-200 hover:border-amber-400/30 hover:text-amber-200 disabled:opacity-35"><LogOut className="w-4 h-4" />강제 로그아웃</button>
+                    <button onClick={requestEmailVerificationReset} disabled={isSaving || detailRecordStatus !== 'ready' || Boolean(activeAdminAction) || !canResetEmailVerification} className="flex items-center justify-center gap-2 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-xs font-black text-zinc-200 hover:border-violet-400/30 hover:text-violet-200 disabled:opacity-35"><RotateCcw className="w-4 h-4" />이메일 인증 초기화</button>
+                    <button onClick={requestDeleteUser} disabled={isSaving || detailRecordStatus !== 'ready' || Boolean(activeAdminAction) || selectedIsProtected || Boolean(selectedUser.authDeleted || selectedUser.authDeletedAt)} className="flex items-center justify-center gap-2 rounded-2xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-xs font-black text-red-200 hover:bg-red-400/20 disabled:opacity-35"><Trash2 className="w-4 h-4" />강제 탈퇴</button>
                   </div>
                   {!canResetEmailVerification && selectedProvider !== 'email' && !selectedUser.authDeleted && <p className="mt-3 text-[10px] font-bold text-zinc-600">이메일 인증 초기화는 순수 이메일·비밀번호 가입 회원에게만 적용됩니다.</p>}
                   <AnimatePresence>{actionResult && <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} className={cn('mt-3 rounded-2xl border px-4 py-3 text-[11px] font-bold', actionResult.success ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300' : 'border-red-400/20 bg-red-400/10 text-red-300')}>{activeAdminAction && <Loader2 className="mr-2 inline w-3.5 h-3.5 animate-spin" />}{actionResult.message}</motion.div>}</AnimatePresence>

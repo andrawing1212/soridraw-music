@@ -1,6 +1,6 @@
 {
-  "source": "741331ca3c5c8b8ec7c4fc32ab3f191c11d38eb8",
-  "target": "b7f7c3568dc17e2e",
-  "expected_live": "capture",
-  "mode": "clone-check"
+  "source": "bdc72dcdb64f43acd3bb4f9c21ccd78a6445fd16",
+  "target": "90e53ecf163675a4",
+  "expected_live": "162d9be2514356d7",
+  "mode": "restore-live"
 }

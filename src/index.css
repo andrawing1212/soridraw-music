@@ -925,17 +925,23 @@ body.soridraw-folder-dragging .soridraw-folder-drag-scrollbar {
     will-change: opacity;
   }
 
-  body .studio-section-custom-modal-backdrop.soridraw-popup-backdrop {
+  body .studio-section-custom-modal-backdrop > .soridraw-popup-backdrop {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
 }
 
-/* Workspace 팝업 배경 공통 기준(#1604). 밝기·blur는 여기서만 정한다. 등장·닫힘은 lib/popupEffects.ts workspace*.
+/* 팝업 배경 공통 기준(#1604). 밝기·blur는 여기서만 정한다. 구조는 lib/scaledMotion.tsx PopupLayer, 등장·닫힘은 popup="backdrop".
+   값은 Library 상세창이 실제로 보이는 값이다: blur 2px, dim은 28%이고 Studio center host가 있는 화면에서는 64%
+   (studioLayout.css의 .is-studio-center-overlay override와 같은 조건).
    두 번째 선택자는 Studio Black이 .soridraw-app-root 안의 backdrop-filter를 끄는 규칙보다 앞서기 위한 것이다. */
 :root {
-  --soridraw-popup-dim: rgba(0, 0, 0, 0.4);
-  --soridraw-popup-blur: 4px;
+  --soridraw-popup-dim: rgba(0, 0, 0, 0.28);
+  --soridraw-popup-blur: 2px;
+}
+
+body:has(> .soridraw-studio-center-modal-host) {
+  --soridraw-popup-dim: rgba(0, 0, 0, 0.64);
 }
 
 .soridraw-popup-backdrop,
@@ -945,10 +951,12 @@ html body #root .soridraw-app-root .soridraw-popup-backdrop.soridraw-popup-backd
   backdrop-filter: blur(var(--soridraw-popup-blur)) !important;
 }
 
-/* 겹쳐 열린 팝업은 배경을 다시 어둡게·흐리게 하지 않는다. */
-.soridraw-popup-backdrop .soridraw-popup-backdrop.soridraw-popup-backdrop,
-.soridraw-popup-backdrop:not([inert]) ~ .soridraw-popup-backdrop,
-html body #root .soridraw-app-root .soridraw-popup-backdrop .soridraw-popup-backdrop.soridraw-popup-backdrop {
+/* 겹쳐 열린 팝업(중첩·형제·상세창 위)은 배경을 다시 어둡게·흐리게 하지 않는다. */
+.soridraw-popup-layer .soridraw-popup-layer > .soridraw-popup-backdrop.soridraw-popup-backdrop,
+.soridraw-popup-layer:not([inert]) ~ .soridraw-popup-layer:not(.soridraw-detail-modal-frame) > .soridraw-popup-backdrop.soridraw-popup-backdrop,
+body:has(.soridraw-detail-modal-frame:not([inert])) .soridraw-popup-layer:not(.soridraw-detail-modal-frame) > .soridraw-popup-backdrop.soridraw-popup-backdrop,
+body:has(> .soridraw-studio-center-modal-host .soridraw-popup-layer:not([inert])) .soridraw-popup-layer:not(.soridraw-studio-center-modal-host *) > .soridraw-popup-backdrop.soridraw-popup-backdrop,
+html body #root .soridraw-app-root .soridraw-popup-layer .soridraw-popup-layer > .soridraw-popup-backdrop.soridraw-popup-backdrop {
   background-color: transparent;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;

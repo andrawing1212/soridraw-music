@@ -52,7 +52,39 @@ export const motion = {
 
 /** 팝업 바깥 틀(움직이지 않는 전체 화면 div). 닫히는 동안 뒤 화면 조작을 막지 않는다. */
 export function PopupFrame(props: ComponentProps<'div'>) {
-  return <div {...props} inert={!useIsPresent()} />;
+  const isPresent = useIsPresent();
+  return <div {...props} {...(isPresent ? null : CLOSING_PROPS)} />;
+}
+
+/**
+ * blur 배경 팝업의 공통 구조(Library 상세창 기준): 움직이지 않는 틀 + 독립 배경 + 패널.
+ * 틀이나 조상의 opacity를 애니메이션하면 전환이 끝나는 프레임에야 blur가 나타나므로 배경만 따로 움직인다.
+ *
+ * onDismiss: 배경을 누르고 같은 곳에서 click까지 끝났을 때만 닫는다. pointerup·mousedown에서 닫으면
+ * 같은 터치의 click이 뒤 화면 버튼으로 넘어간다. 패널에서 시작한 drag는 닫지 않는다.
+ */
+export function PopupLayer({ onDismiss, className = '', children, onClick, onPointerDownCapture, ...rest }:
+  ComponentProps<'div'> & { onDismiss?: () => void }) {
+  const pressedInside = useRef(false);
+  return (
+    <PopupFrame
+      {...rest}
+      className={`soridraw-popup-layer ${className}`}
+      onPointerDownCapture={(event) => {
+        pressedInside.current = event.target !== event.currentTarget;
+        onPointerDownCapture?.(event);
+      }}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!onDismiss || event.target !== event.currentTarget || pressedInside.current) return;
+        event.stopPropagation();
+        onDismiss();
+      }}
+    >
+      <motion.div popup="backdrop" aria-hidden="true" className="soridraw-popup-backdrop pointer-events-none fixed inset-0 -z-10" />
+      {children}
+    </PopupFrame>
+  );
 }
 
 /**

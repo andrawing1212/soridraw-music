@@ -5,7 +5,7 @@
 // SORIDRAW_890_GEMINI_KEY_SIMPLE_UI
 // SORIDRAW_889_GEMINI_KEY_IDENTITY
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { motion, PopupPresence } from '../lib/scaledMotion';
+import { motion, PopupPresence, PopupLayer } from '../lib/scaledMotion';
 import { applyTrashClick, canSubmitApiKey, isSameAccount, resolveSaveAction, shouldShowTrash } from '../lib/apiKeyDeletionDraft';
 import { AlertTriangle, CheckCircle2, ExternalLink, Music2, RefreshCw, Sparkles, Trash2, X, XCircle } from 'lucide-react';
 import { onAuthStateChanged, User } from 'firebase/auth';
@@ -206,9 +206,7 @@ function ApiKeyModal({
  const googleInputLabel = type === 'google' && (isRegistered || hasCachedGoogleKeyIdentity) ? 'API 저장완료' : 'API Key 입력';
 
  return (
- <motion.div popup="backdrop" className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm" onMouseDown={(event) => {
- if (event.target === event.currentTarget) onClose();
- }}>
+ <PopupLayer className="fixed inset-0 z-[10000] flex items-center justify-center px-4" onDismiss={() => onClose()}>
  <motion.div popup="apiKey"
  className="w-full max-w-xl overflow-hidden rounded-[28px] bg-[#171717] shadow-2xl"
  >
@@ -300,7 +298,7 @@ function ApiKeyModal({
  </div>
  </div>
  </motion.div>
- </motion.div>
+ </PopupLayer>
  );
 }
 

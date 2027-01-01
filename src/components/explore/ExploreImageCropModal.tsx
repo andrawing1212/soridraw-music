@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { PopupLayer, PopupPresence, motion } from '../../lib/scaledMotion';
 import { Loader2, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import {
   getExploreProfileCropRect,
@@ -104,10 +105,8 @@ export default function ExploreImageCropModal({ file, kind, onCancel, onApply }:
   };
 
   return (
-    <div className="soridraw-explore-crop-overlay" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !applying) onCancel();
-    }}>
-      <section className="soridraw-explore-crop-modal" role="dialog" aria-modal="true" aria-labelledby="soridraw-crop-title">
+    <PopupLayer className="soridraw-explore-crop-overlay" role="presentation" onDismiss={() => { if (!applying) onCancel(); }}>
+      <motion.section popup="noteDialog" className="soridraw-explore-crop-modal" role="dialog" aria-modal="true" aria-labelledby="soridraw-crop-title">
         <header className="soridraw-explore-crop-header">
           <h3 id="soridraw-crop-title">{kind === 'avatar' ? '프로필 사진 편집' : '배경 이미지 편집'}</h3>
           <button type="button" onClick={onCancel} disabled={applying} aria-label="닫기"><X aria-hidden="true" /></button>
@@ -164,7 +163,7 @@ export default function ExploreImageCropModal({ file, kind, onCancel, onApply }:
             {applying ? <><Loader2 className="soridraw-explore-spinner" aria-hidden="true" /> 적용 중</> : '적용'}
           </button>
         </footer>
-      </section>
-    </div>
+      </motion.section>
+    </PopupLayer>
   );
 }

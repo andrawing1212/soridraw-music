@@ -9,7 +9,7 @@ import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useDeferr
 import { useMediaQuery } from '../lib/mediaQueryStore';
 import { attachSoridrawResponsiveContract } from '../lib/contentResponsive';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from '../lib/scaledMotion';
+import { motion, AnimatePresence, PopupLayer, PopupPresence } from '../lib/scaledMotion';
 import { useLocation } from 'react-router-dom';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import { 
@@ -7997,17 +7997,14 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
           }
         }
       `}</style>
-      {renameModalArgs && createPortal(
-        <div
+      {createPortal(<PopupPresence>{renameModalArgs && (
+        <PopupLayer
           data-selection-keep="true"
           data-floating-menu="true"
-          className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[520] flex items-center justify-center overflow-y-auto p-4"
           onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (event.target === event.currentTarget) closeModal();
-          }}
-        >
+          onClick={(event) => event.stopPropagation()}
+          onDismiss={() => closeModal()}>
           <motion.div motionScale="popup"
             role="dialog"
             aria-modal="true"
@@ -8084,9 +8081,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               )}
             </div>
           </motion.div>
-        </div>,
-        document.body
-      )}
+        </PopupLayer>
+      )}</PopupPresence>, document.body)}
 
       <AnimatePresence>
         {isSharedView && showKakaoWarning && (
@@ -9144,14 +9140,11 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       {createPortal(<AnimatePresence>
         {(sharePopupInfo || (bulkShareModalOpen && multiSelectMode)) && (
-        <motion.div popup="backdrop" data-selection-keep="true" data-floating-menu="true"
-          className="fixed inset-0 z-[240] flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
+        <PopupLayer data-selection-keep="true" data-floating-menu="true"
+          className="fixed inset-0 z-[240] flex items-center justify-center p-4"
           onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (event.target === event.currentTarget) closeModal();
-          }}
-        >
+          onClick={(event) => event.stopPropagation()}
+          onDismiss={() => closeModal()}>
           <motion.div popup="scaleDialog" role="dialog" aria-modal="true" aria-labelledby="library-share-title" aria-busy={libraryShareBusy}
             className="relative w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl bg-[#1a1a1a] p-6 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)]"
           >
@@ -9206,7 +9199,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               </button>
             </div>
           </motion.div>
-        </motion.div>
+        </PopupLayer>
         )}
       </AnimatePresence>, document.body)}
 
@@ -9447,17 +9440,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       {createPortal(<AnimatePresence>
         {playlistSavePicker && (
-          <motion.div
-            popup="backdropFast"
+          <PopupLayer
             data-selection-keep="true"
             data-floating-menu="true"
-            className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto px-4 py-4"
             onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (event.target === event.currentTarget && !playlistSaveBusyRef.current) closeModal();
-            }}
-          >
+            onClick={(event) => event.stopPropagation()}
+            onDismiss={() => { if (!playlistSaveBusyRef.current) closeModal(); }}>
             <motion.div popup="folderPicker"
               data-selection-keep="true"
               data-floating-menu="true"
@@ -9571,21 +9560,18 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 )}
               </div>
             </motion.div>
-          </motion.div>
+          </PopupLayer>
         )}
       </AnimatePresence>, document.body)}
 
-      {((bulkMoveModalOpen && multiSelectMode) || moveModalArgs) && createPortal(
-        <div
+      {createPortal(<PopupPresence>{((bulkMoveModalOpen && multiSelectMode) || moveModalArgs) && (
+        <PopupLayer
           data-selection-keep="true"
           data-floating-menu="true"
-          className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/55 px-4 py-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto px-4 py-4"
           onPointerDown={event => event.stopPropagation()}
-          onClick={event => {
-            event.stopPropagation();
-            if (event.target === event.currentTarget && !libraryMoveBusyRef.current) closeModal();
-          }}
-        >
+          onClick={(event) => event.stopPropagation()}
+          onDismiss={() => { if (!libraryMoveBusyRef.current) closeModal(); }}>
           <motion.div motionScale="popup"
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -9648,8 +9634,8 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
               })}
             </div>
           </motion.div>
-        </div>, document.body
-      )}
+        </PopupLayer>
+      )}</PopupPresence>, document.body)}
 
       <AnimatePresence>
         {activeMenuState && (
@@ -9712,16 +9698,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       {createPortal(<AnimatePresence>
         {playlistConfirmAction && (
-          <div
+          <PopupLayer
             data-floating-menu="true"
             data-selection-keep="true"
-            className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto p-4"
             onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (event.target === event.currentTarget && !isPlaylistConfirming) dismissPlaylistConfirmAction();
-            }}
-          >
+            onClick={(event) => event.stopPropagation()}
+            onDismiss={() => { if (!isPlaylistConfirming) dismissPlaylistConfirmAction(); }}>
             <motion.div motionScale="popup"
               initial={{ opacity: 0, scale: 0.95, y: 16 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -9781,7 +9764,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                 </button>
               </div>
             </motion.div>
-          </div>
+          </PopupLayer>
         )}
       </AnimatePresence>, document.body)}
 
@@ -9798,16 +9781,13 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
 
       {createPortal(<AnimatePresence>
         {deleteTarget && (
-          <div
+          <PopupLayer
             data-floating-menu="true"
             data-selection-keep="true"
-            className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[240] flex items-center justify-center overflow-y-auto p-4"
             onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (event.target === event.currentTarget && !isDeleting) closeModal();
-            }}
-          >
+            onClick={(event) => event.stopPropagation()}
+            onDismiss={() => { if (!isDeleting) closeModal(); }}>
             <motion.div motionScale="popup"
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -9861,7 +9841,7 @@ export default function SunoLibraryPage({ appUser = null }: { appUser?: any } = 
                  </div>
               </div>
             </motion.div>
-          </div>
+          </PopupLayer>
         )}
       </AnimatePresence>, document.body)}
     </div>

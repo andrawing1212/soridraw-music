@@ -1,6 +1,6 @@
 import React from 'react';
 import { Loader2, Music2, X } from 'lucide-react';
-import { motion } from '../../lib/scaledMotion';
+import { motion, PopupLayer } from '../../lib/scaledMotion';
 import StudioCenterModalPortal from '../studio/StudioCenterModalPortal';
 import type { ExplorePublicationOptions } from '../../services/explorePublicationService';
 import { formatExploreDisplayTitle } from '../../lib/exploreTitleDisplay';
@@ -49,15 +49,13 @@ export default function ExplorePublicationSettingsModal({
 }: Props) {
   return (
     <StudioCenterModalPortal themeClassName="soridraw-explore-publication-modal-portal">
-      <motion.div
-        popup="backdropFast"
-        className="pointer-events-auto fixed inset-0 z-[430] flex items-end justify-center bg-black/58 px-4 py-5 backdrop-blur-sm md:items-center"
+      <PopupLayer
+        className="pointer-events-auto fixed inset-0 z-[430] flex items-end justify-center px-4 py-5 md:items-center"
         style={{ pointerEvents: 'auto', touchAction: 'manipulation' }}
         onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onTouchStart={(event) => event.stopPropagation()}
-        onClick={() => { if (!busy) onClose(); }}
-      >
+        onDismiss={() => { if (!busy) onClose(); }}>
         <motion.div
           popup="noteDialog"
           className="pointer-events-auto w-full max-w-[430px] max-h-[calc(100dvh-2.5rem)] overflow-y-auto rounded-[28px] bg-[#1b1b1b] p-5 shadow-[0_28px_90px_rgba(0,0,0,0.6)] md:p-6"
@@ -180,7 +178,7 @@ export default function ExplorePublicationSettingsModal({
             </button>
           </div>
         </motion.div>
-      </motion.div>
+      </PopupLayer>
     </StudioCenterModalPortal>
   );
 }

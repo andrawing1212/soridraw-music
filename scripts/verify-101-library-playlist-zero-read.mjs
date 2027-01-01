@@ -42,7 +42,7 @@ assert.ok(
 const playlistRulesStart = rules.indexOf('match /user_playlists/{uid}/lists/{playlistId}');
 const playlistRulesEnd = rules.indexOf('// App Settings', playlistRulesStart);
 const playlistRules = rules.slice(playlistRulesStart, playlistRulesEnd);
-assert.ok(playlistRules.includes('allow read, write: if isOwner(uid) || isAdmin();'), 'playlist owner-first authorization changed');
+assert.ok(playlistRules.includes('allow read, write: if isOwner(uid);'), 'playlist owner-first authorization changed');
 
 const likeRulesStart = rules.indexOf('// Playlist Likes');
 const likeRulesEnd = rules.indexOf('// 3. Default Deny', likeRulesStart);

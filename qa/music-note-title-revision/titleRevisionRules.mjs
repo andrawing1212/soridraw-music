@@ -6,11 +6,11 @@
 
 export const CURRENT_FAVORITES_BLOCK = `    // Favorites collection
     match /favorites/{favoriteId} {
-      allow read: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow list: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.uid == request.auth.uid;
       allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-      allow delete: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow update: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow update: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }`;
 
 // 같은 문서의 resource / request.resource 비교만 사용한다: get()/exists() 같은 Rules 종속 읽기 0.
@@ -20,7 +20,7 @@ export const CURRENT_FAVORITES_BLOCK = `    // Favorites collection
 // - 제목이 바뀌지 않는 쓰기는 titleRevision 을 유지(또는 +1 의 무해한 증가)해야 한다. 비제목 저장(메모,
 //   폴더, 하트 등)과 같은 값의 중복 재전송(ACK 유실)은 그대로 통과한다.
 // - titleRevision 을 줄이거나 건너뛰거나 정수가 아닌 값으로 바꾸는 쓰기는 거절한다.
-// - 관리자 경로도 같은 규칙을 따른다. Admin SDK(Functions/Worker)는 Rules 를 우회하므로 코드 검토 대상이다.
+// - 관리자는 타인 문서를 읽거나 쓸 수 없다(#1604). Admin SDK(Functions/Worker)는 Rules 를 우회하므로 코드 검토 대상이다.
 export const CANDIDATE_FAVORITES_BLOCK = `    // Favorites collection
     // SORIDRAW_MUSIC_NOTE_TITLE_REVISION_1603
     match /favorites/{favoriteId} {
@@ -80,12 +80,12 @@ export const CANDIDATE_FAVORITES_BLOCK = `    // Favorites collection
                  noteTitleRevisionOf(request.resource.data) == noteTitleRevisionOf(resource.data) + 1)));
       }
 
-      allow read: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow list: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.uid == request.auth.uid;
       // create: titleRevision 은 없거나 0 이상의 정수여야 한다(비정수로 만들어 이후 모든 update 가 잠기는 문서 방지).
       allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid && noteRevisionIsSane();
-      allow delete: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow update: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin()) &&
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow update: if isAuthenticated() && resource.data.uid == request.auth.uid &&
         (noteIsSharedReadOnlyCopy() || noteIsRemovedStateRestore() || validNoteTitleRevision());
     }`;
 

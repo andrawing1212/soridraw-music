@@ -54,6 +54,7 @@ import { PRESENCE_DIAGNOSTIC_EVENT, readPresenceDiagnostic, type PresenceDiagnos
 import { USER_PROFILE_CACHE_EVENT, readUserProfileCache } from '../lib/userProfileCache';
 import { readAdminUserListCache, writeAdminUserListCache } from '../lib/adminUserListCache';
 import { removeAdminStaffListCache } from '../lib/adminStaffListCache';
+import { parseAdminMemberAuthSnapshot, type AdminMemberAuthSnapshot } from '../lib/adminMemberAuthSnapshot1604';
 
 const SORIDRAW_929_SINGLE_USER_PROFILE_SOURCE = true;
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -576,6 +577,20 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [sortBy, setSortBy] = useState<'createdAt' | 'lastLoginAt'>('createdAt');
   const [selectedUser, setSelectedUser] = useState<AppUserInfo | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const [authLookup, setAuthLookup] = useState<{ callerUid: string; snapshot: AdminMemberAuthSnapshot } | null>(null);
+  const [authLookupStatus, setAuthLookupStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const authLookupSeq = useRef(0);
+  const authLookupInFlight = useRef<number | null>(null);
+  const clearAuthLookup = () => {
+    authLookupSeq.current += 1;
+    authLookupInFlight.current = null;
+    setAuthLookup(null);
+    setAuthLookupStatus('idle');
+  };
+  useEffect(() => {
+    clearAuthLookup();
+  }, [isDetailOpen, isAdmin, auth.currentUser?.uid]);
+
   const [editRole, setEditRole] = useState<UserRole>('free');
   const [editStatus, setEditStatus] = useState<AccountStatus>('active');
   const [editPaymentStatus, setEditPaymentStatus] = useState<PaymentStatus>('none');
@@ -964,6 +979,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   };
 
   const openDetail = (user: AppUserInfo) => {
+    clearAuthLookup();
     const form = toEditForm(user);
     editBaselineRef.current = form;
     setSelectedUser(user);
@@ -1106,6 +1122,30 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     });
   };
 
+  // Only explicit operator click, one target, no automatic/polling call.
+  const requestActualAuthSnapshot = async () => {
+    const targetUid = selectedUser?.uid;
+    const callerUid = auth.currentUser?.uid;
+    if (!isDetailOpen || !isAdmin || !targetUid || !callerUid || authLookupInFlight.current !== null) return;
+    const seq = ++authLookupSeq.current;
+    authLookupInFlight.current = seq;
+    setAuthLookup(null);
+    setAuthLookupStatus('loading');
+    try {
+      const callable = httpsCallable(functions, 'getAdminMemberAuthSnapshot');
+      const response = await callable({ targetUid });
+      if (seq !== authLookupSeq.current || auth.currentUser?.uid !== callerUid) return;
+      const snapshot = parseAdminMemberAuthSnapshot(response.data, targetUid);
+      if (!snapshot) throw new Error('invalid Auth snapshot');
+      setAuthLookup({ callerUid, snapshot });
+      setAuthLookupStatus('idle');
+    } catch {
+      if (seq === authLookupSeq.current && auth.currentUser?.uid === callerUid) setAuthLookupStatus('error');
+    } finally {
+      if (authLookupInFlight.current === seq) authLookupInFlight.current = null;
+    }
+  };
+
   const runAdminCallable = async (action: Exclude<AdminAction, null>, functionName: string, payload: Record<string, unknown>, successMessage: string) => {
     if (!selectedUser) return;
     closeConfirm();
@@ -1114,6 +1154,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     try {
       const callable = httpsCallable(functions, functionName);
       await callable(payload);
+      clearAuthLookup();
       if (action === 'forceLogout' || action === 'resetEmail' || action === 'deleteUser') {
         const signalControlRevision = httpsCallable(functions, 'adminSignalUserControlRevision');
         void signalControlRevision({ targetUid: selectedUser.uid, reason: action }).catch((error) => {
@@ -1250,12 +1291,24 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     );
   }
 
-  const selectedProvider = selectedUser ? getProviderKind(selectedUser) : 'unknown';
+  const actualAuth = authLookup && authLookup.callerUid === auth.currentUser?.uid && authLookup.snapshot.targetUid === selectedUser?.uid
+    ? authLookup.snapshot : null;
+  const authPanelUser = selectedUser && actualAuth?.exists === true ? {
+    ...selectedUser,
+    authDeleted: false,
+    authDeletedAt: undefined,
+    providerIds: actualAuth.providerIds,
+    emailVerified: actualAuth.emailVerified,
+    authDisabled: actualAuth.disabled,
+    authLastSignInAt: actualAuth.lastSignInAt ?? undefined,
+  } : selectedUser;
+  const selectedProvider = authPanelUser ? getProviderKind(authPanelUser) : 'unknown';
   const selectedIsProtected = Boolean(selectedUser && (normalizeStaffRole(selectedUser) !== null || auth.currentUser?.uid === selectedUser.uid));
   const canResetEmailVerification = Boolean(
     selectedUser
       && selectedProvider === 'email'
-      && selectedUser.emailVerified === true
+      && actualAuth?.exists !== false
+      && authPanelUser?.emailVerified === true
       && !selectedIsProtected
       && !selectedUser.authDeleted
       && !selectedUser.authDeletedAt
@@ -1508,7 +1561,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                       {normalizeStaffRole(selectedUser) === null && <span className="rounded-lg bg-brand-orange/15 px-2 py-1 text-[10px] font-black uppercase text-brand-orange">{ROLE_LABELS[selectedUser.role]}</span>}
                     </div>
                     <p className="mt-1 truncate text-xs font-medium text-zinc-400">{selectedUser.email || selectedUser.authDeletedEmail || '이메일 없음'}</p>
-                    <div className="mt-2 flex flex-wrap gap-1.5"><ProviderBadge user={selectedUser} /><VerificationBadge user={selectedUser} /></div>
+                    <div className="mt-2 flex flex-wrap gap-1.5"><span className="self-center text-[10px] text-zinc-500">회원 문서 기록</span><ProviderBadge user={selectedUser} /><VerificationBadge user={selectedUser} /></div>
                   </div>
                   <button onClick={() => setIsDetailOpen(false)} className="w-10 h-10 rounded-2xl border border-white/10 bg-white/[0.04] flex items-center justify-center text-zinc-400 hover:bg-white/10 hover:text-white"><X className="w-5 h-5" /></button>
                 </div>
@@ -1518,11 +1571,18 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                 <section className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                   <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
                     <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Shield className="w-4 h-4 text-brand-orange" />로그인 · 인증</h3>
+                    <div className="mt-2 flex flex-wrap gap-2 items-center justify-between">
+                      <span className="text-[10px] text-zinc-400">{actualAuth ? (actualAuth.exists ? '실제 Auth 확인: ' + formatTimestamp(actualAuth.checkedAt) : 'Auth 계정 없음 · ' + formatTimestamp(actualAuth.checkedAt)) : '회원 문서 기록 기준'}</span>
+                      <button type="button" onClick={requestActualAuthSnapshot} disabled={authLookupStatus === 'loading' || Boolean(activeAdminAction)} className="rounded-xl border border-white/10 px-3 py-1.5 text-[10px] font-bold text-zinc-200 disabled:opacity-40">{authLookupStatus === 'loading' ? '확인 중' : '실제 인증 확인'}</button>
+                    </div>
+                    {authLookupStatus === 'error' && <p className="mt-2 text-[10px] text-amber-300">실제 인증 확인 실패 · 기존 기록과 구분됩니다.</p>}
+
                     <div className="mt-4 space-y-3 text-xs">
-                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">가입 방식</span><ProviderBadge user={selectedUser} /></div>
-                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">인증 상태</span><VerificationBadge user={selectedUser} /></div>
-                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">Auth 비활성화</span><span className={cn('font-bold', selectedUser.authDisabled === undefined ? 'text-zinc-400' : selectedUser.authDisabled ? 'text-red-300' : 'text-emerald-300')}>{selectedUser.authDisabled === undefined ? '미확인' : selectedUser.authDisabled ? '예' : '아니오'}</span></div>
-                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">최근 Auth 로그인 기록</span><span className="text-right font-bold text-zinc-200">{formatTimestamp(selectedUser.authLastSignInAt)}</span></div>
+                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">가입 방식</span>{actualAuth?.exists === false ? <span>미확인</span> : <ProviderBadge user={authPanelUser!} />}</div>
+                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">인증 상태</span>{actualAuth?.exists === false ? <span>계정 없음</span> : actualAuth?.exists === true ? <span className={actualAuth.emailVerified ? "text-emerald-300" : "text-amber-300"}>{actualAuth.emailVerified ? "이메일 인증 완료" : "이메일 미인증"}</span> : <VerificationBadge user={authPanelUser!} />}</div>
+                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">Auth 비활성화</span><span className={cn('font-bold', actualAuth?.exists === false || authPanelUser?.authDisabled === undefined ? 'text-zinc-400' : authPanelUser.authDisabled ? 'text-red-300' : 'text-emerald-300')}>{actualAuth?.exists === false || authPanelUser?.authDisabled === undefined ? '미확인' : authPanelUser.authDisabled ? '예' : '아니오'}</span></div>
+                      <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">최근 Auth 로그인 기록</span><span className="text-right font-bold text-zinc-200">{actualAuth?.exists === false ? '미확인' : formatTimestamp(authPanelUser?.authLastSignInAt)}</span></div>
+                      {actualAuth?.exists === true && <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">Auth 가입일</span><span className="text-right font-bold text-zinc-200">{formatTimestamp(actualAuth.createdAt ?? undefined)}</span></div>}
                       {selectedUser.emailVerificationResetAt && <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">인증 초기화</span><span className="text-right font-bold text-amber-300">{formatTimestamp(selectedUser.emailVerificationResetAt)}</span></div>}
                       {selectedUser.authDeletedAt && <div className="flex items-center justify-between gap-3"><span className="text-zinc-500">강제 탈퇴</span><span className="text-right font-bold text-red-300">{formatTimestamp(selectedUser.authDeletedAt)}</span></div>}
                     </div>

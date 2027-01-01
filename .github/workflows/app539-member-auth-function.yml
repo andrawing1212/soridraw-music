@@ -1,0 +1,277 @@
+name: APP539 member auth snapshot single function
+# 신규 callable getAdminMemberAuthSnapshot 1개 전용 (#1604).
+# 트리거 파일의 mode=none 은 아무것도 실행하지 않습니다. preflight 는 변경 0, deploy 는 preflight 를 다시 통과해야 합니다.
+on:
+  push:
+    branches: [main]
+    paths: ['.deploy/app539-member-auth-function.trigger']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: soridraw-release-controller
+  cancel-in-progress: false
+env:
+  PROJECT: soridraw-app-866a5
+  REGION: us-central1
+  TARGET: getAdminMemberAuthSnapshot
+  REFERENCE: getAdminAuthDirectory
+  SOURCE_SHA: 558dabf84dd7c4f747fe37ea62377f0eaf8ec2cb
+  # 지시 원문(#1604 comment 8292083698)에 적힌 배포 계정 문자열의 SHA-256. 계정 문자열은 새로 기록하지 않습니다.
+  EXPECTED_PRINCIPAL_SHA256: 0ba073c2d399b21ca5eb53f186b29a5c4eb6df9a0fa3bb8fa48ff4fcdf1cf375
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.parse.outputs.mode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Parse trigger
+        id: parse
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=.deploy/app539-member-auth-function.trigger
+          test "$(grep -c . "$file")" = 3
+          mode="$(sed -n '1s/^mode=//p' "$file")"
+          test "$(sed -n '2p' "$file")" = "source_sha=$SOURCE_SHA"
+          confirm="$(sed -n '3s/^confirm=//p' "$file")"
+          case "$mode" in
+            none|preflight) test -z "$confirm" ;;
+            deploy) test "$confirm" = "$TARGET" ;;
+            *) echo TRIGGER_MODE=FAIL; exit 1 ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "TRIGGER_MODE=$mode"
+
+  run:
+    needs: gate
+    if: needs.gate.outputs.mode == 'preflight' || needs.gate.outputs.mode == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MODE: ${{ needs.gate.outputs.mode }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: trusted
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ env.SOURCE_SHA }}
+          path: source
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      # 인증 전에 빌드합니다. 의존성·prebuild 스크립트는 배포 자격 증명에 접근할 수 없습니다.
+      - name: Build pinned source and stage single callable manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = andrawing1212/soridraw-music
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 22
+          # deploy 는 main 의 함수 소스가 고정 SHA 와 같아야 합니다(#2481 병합 후, 추가 변경 없음).
+          drift=0
+          diff -rq trusted/functions source/functions >/dev/null || drift=1
+          cmp -s trusted/src/constants.ts source/src/constants.ts || drift=1
+          echo "MAIN_SOURCE_DRIFT=$drift"
+          if [ "$MODE" = deploy ] && [ "$drift" != 0 ]; then echo SOURCE_PIN=FAIL; exit 1; fi
+
+          rm -rf source/functions/lib
+          npm --prefix source/functions ci --ignore-scripts --no-audit --no-fund
+          npm --prefix source/functions run build
+
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage"
+          cp source/functions/package-lock.json "$stage/"
+          cp -r source/functions/lib "$stage/lib"
+          printf '%s\n' "'use strict';" "exports.$TARGET = require('./securedIndex').$TARGET;" > "$stage/lib/exactEntry1604.js"
+          printf 'node_modules\n' > "$stage/.gcloudignore"
+          node - source/functions/package.json "$stage/package.json" <<'JS'
+          const fs = require('fs');
+          const pkg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (pkg.engines.node !== '22') throw new Error('engines.node is not 22');
+          delete pkg.scripts; // 클라우드 빌드에서 prebuild/build 를 다시 실행하지 않습니다.
+          pkg.main = 'lib/exactEntry1604.js';
+          fs.writeFileSync(process.argv[3], JSON.stringify(pkg, null, 2));
+          JS
+          NODE_PATH="$PWD/source/functions/node_modules" GCLOUD_PROJECT="$PROJECT" \
+          FIREBASE_CONFIG="{\"projectId\":\"$PROJECT\"}" node - "$stage/lib/exactEntry1604.js" <<'JS'
+          const path = require('path');
+          const m = require(path.resolve(process.argv[2]));
+          const names = Object.keys(m);
+          const e = names.length === 1 && m[names[0]].__endpoint;
+          const ok = e && names[0] === process.env.TARGET && e.platform === 'gcfv2' && e.callableTrigger
+            && JSON.stringify(e.region) === JSON.stringify([process.env.REGION]);
+          if (!ok) { console.log('SINGLE_CALLABLE_MANIFEST=FAIL'); process.exit(1); }
+          console.log('SINGLE_CALLABLE_MANIFEST=PASS');
+          JS
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SORIDRAW }}
+
+      - name: Preflight (read only)
+        id: preflight
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # 1. 실행 계정 정확 일치. 계정·토큰은 출력하지 않습니다.
+          test "${CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE:-}" = "$GOOGLE_APPLICATION_CREDENTIALS"
+          test -z "${CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT:-}"
+          node - <<'JS'
+          const fs = require('fs'), crypto = require('crypto');
+          const c = JSON.parse(fs.readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'));
+          const email = String(c.client_email || '');
+          if (email) console.log('::add-mask::' + email);
+          const hash = crypto.createHash('sha256').update(email).digest('hex');
+          const ok = c.type === 'service_account' && !c.service_account_impersonation_url
+            && hash === process.env.EXPECTED_PRINCIPAL_SHA256;
+          console.log('PRINCIPAL_MATCH=' + (ok ? 'PASS' : 'FAIL'));
+          if (!ok) process.exit(1);
+          JS
+          test -z "$(gcloud config get-value auth/impersonate_service_account 2>/dev/null)"
+          gcloud auth print-access-token >/dev/null 2>&1 || { echo AUTH_TOKEN=FAIL; exit 1; }
+          echo AUTH_TOKEN=PASS
+
+          # 2. 동시 배포 없음. 24시간 넘게 queued 로 멈춘 과거 실행은 제외합니다.
+          for status in in_progress queued waiting pending requested; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" > "$RUNNER_TEMP/runs-$status.json"
+          done
+          node - <<'JS'
+          const fs = require('fs');
+          let busy = 0;
+          for (const s of ['in_progress', 'queued', 'waiting', 'pending', 'requested']) {
+            const runs = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/runs-${s}.json`, 'utf8')).workflow_runs;
+            if (!Array.isArray(runs) || runs.length >= 100) throw new Error('run list unusable');
+            for (const r of runs) {
+              if (String(r.id) === process.env.GITHUB_RUN_ID) continue;
+              if (s === 'queued' && Date.now() - Date.parse(r.created_at) > 86400000) continue;
+              console.log(`OTHER_RUN ${r.id} ${s} ${r.path}`);
+              busy++;
+            }
+          }
+          console.log('NO_CONCURRENT_RUN=' + (busy ? 'FAIL' : 'PASS'));
+          if (busy) process.exit(1);
+          JS
+
+          # 3. 프로젝트의 기존 함수, 대상 미등록, 배포 중인 함수 없음.
+          gcloud functions list --project="$PROJECT" --format=json > "$RUNNER_TEMP/before.json"
+          gcloud run services list --project="$PROJECT" --region="$REGION" --format=json > "$RUNNER_TEMP/services.json"
+          gcloud functions describe "$REFERENCE" --gen2 --region="$REGION" --project="$PROJECT" --format=json > "$RUNNER_TEMP/reference.json"
+          node - <<'JS'
+          const fs = require('fs');
+          const { RUNNER_TEMP: tmp, PROJECT, REGION, TARGET, REFERENCE } = process.env;
+          const read = f => JSON.parse(fs.readFileSync(`${tmp}/${f}`, 'utf8'));
+          const fail = code => { console.log(code + '=FAIL'); process.exit(1); };
+          const fns = read('before.json'), services = read('services.json'), ref = read('reference.json');
+          if (!Array.isArray(fns) || !fns.length || fns.some(f => !f.name || !f.updateTime)) fail('FUNCTION_LIST');
+          if (fns.some(f => !f.name.startsWith(`projects/${PROJECT}/locations/`))) fail('PROJECT_MATCH');
+          if (!fns.some(f => f.name === `projects/${PROJECT}/locations/${REGION}/functions/${REFERENCE}`)) fail('REGION_REFERENCE');
+          if (fns.some(f => /DEPLOY|DELET/.test(String(f.state || f.status)))) fail('NO_FUNCTION_IN_PROGRESS');
+          const lower = TARGET.toLowerCase();
+          if (fns.some(f => f.name.split('/').pop().toLowerCase() === lower)) fail('TARGET_ABSENT');
+          if (!Array.isArray(services) || services.some(s => s.metadata.name === lower)) fail('TARGET_SERVICE_ABSENT');
+          const sc = ref.serviceConfig || {}, env = sc.environmentVariables || {};
+          if ((ref.buildConfig || {}).runtime !== 'nodejs22') fail('REFERENCE_NODE22');
+          const sa = String(sc.serviceAccountEmail || '');
+          if (!/^\d+-compute@developer\.gserviceaccount\.com$/.test(sa)) fail('REFERENCE_RUNTIME_ACCOUNT');
+          let config;
+          try { config = JSON.parse(env.FIREBASE_CONFIG); } catch { fail('REFERENCE_FIREBASE_CONFIG'); }
+          if (config.projectId !== PROJECT) fail('REFERENCE_FIREBASE_CONFIG');
+          console.log('::add-mask::' + sa);
+          fs.writeFileSync(`${tmp}/runtime-account`, sa);
+          fs.writeFileSync(`${tmp}/env.json`, JSON.stringify({ FIREBASE_CONFIG: env.FIREBASE_CONFIG, GCLOUD_PROJECT: PROJECT }));
+          console.log(`EXISTING_FUNCTIONS=${fns.length}`);
+          console.log('TARGET_ABSENT=PASS');
+          JS
+          echo "PREFLIGHT=PASS mode=$MODE changes=0"
+
+      - name: Deploy only the new function and allow callable invocation
+        id: deploy
+        if: env.MODE == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          trap 'echo "DEPLOY=FAIL 자동 삭제·비활성화 없음. 상태를 확인해 보고하세요."' ERR
+          sa="$(cat "$RUNNER_TEMP/runtime-account")"
+          gcloud functions deploy "$TARGET" --gen2 --project="$PROJECT" --region="$REGION" --runtime=nodejs22 \
+            --source="$RUNNER_TEMP/stage" --entry-point="$TARGET" --trigger-http --no-allow-unauthenticated \
+            --ingress-settings=all --memory=256Mi --cpu=1 --concurrency=80 --timeout=60s --min-instances=0 --max-instances=3 \
+            --service-account="$sa" --build-service-account="projects/$PROJECT/serviceAccounts/$sa" \
+            --env-vars-file="$RUNNER_TEMP/env.json" --update-labels=deployment-callable=true --quiet --format='value(state)'
+          service="${TARGET,,}"
+          gcloud functions describe "$TARGET" --gen2 --region="$REGION" --project="$PROJECT" --format=json > "$RUNNER_TEMP/deployed.json"
+          node - <<'JS'
+          const fs = require('fs');
+          const { RUNNER_TEMP: tmp, PROJECT, REGION, TARGET } = process.env;
+          const d = JSON.parse(fs.readFileSync(`${tmp}/deployed.json`, 'utf8'));
+          const b = d.buildConfig || {}, s = d.serviceConfig || {};
+          const ok = d.state === 'ACTIVE' && b.runtime === 'nodejs22' && b.entryPoint === TARGET
+            && s.service === `projects/${PROJECT}/locations/${REGION}/services/${TARGET.toLowerCase()}`;
+          console.log('NEW_FUNCTION=' + (ok ? 'PASS' : 'FAIL'));
+          if (!ok) process.exit(1);
+          JS
+          # 이 신규 서비스 1개에만 callable 도달용 호출자를 추가합니다. Firebase Auth·관리자 검사는 함수가 수행합니다.
+          gcloud run services add-iam-policy-binding "$service" --project="$PROJECT" --region="$REGION" \
+            --member=allUsers --role=roles/run.invoker >/dev/null
+          gcloud run services get-iam-policy "$service" --project="$PROJECT" --region="$REGION" --format=json > "$RUNNER_TEMP/policy.json"
+          node - <<'JS'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/policy.json`, 'utf8'));
+          const open = (p.bindings || []).flatMap(b => b.members.filter(m => m === 'allUsers' || m === 'allAuthenticatedUsers').map(m => `${b.role}:${m}`));
+          const ok = open.length === 1 && open[0] === 'roles/run.invoker:allUsers';
+          console.log('NEW_SERVICE_INVOKER=' + (ok ? 'PASS' : 'FAIL'));
+          if (!ok) process.exit(1);
+          JS
+
+      - name: Verify unauthenticated call is rejected by the function
+        if: env.MODE == 'deploy'
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://$REGION-$PROJECT.cloudfunctions.net/$TARGET"
+          for attempt in $(seq 1 18); do
+            code="$(curl -sS --max-time 30 -o "$RUNNER_TEMP/unauth.json" -w '%{http_code}' -X POST \
+              -H 'Content-Type: application/json' --data '{"data":{"targetUid":"app539-unauthenticated-probe"}}' "$url" || true)"
+            case "$code" in 2*) echo "UNAUTHENTICATED_REJECTED=FAIL http=$code"; exit 1 ;; esac
+            if [ "$code" = 401 ] && node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(r.error&&r.error.status==="UNAUTHENTICATED"?0:1)' "$RUNNER_TEMP/unauth.json"; then
+              echo UNAUTHENTICATED_REJECTED=PASS
+              exit 0
+            fi
+            sleep "${PROBE_DELAY:-10}"
+          done
+          echo "UNAUTHENTICATED_REJECTED=FAIL http=$code 자동 삭제·비활성화 없음."
+          exit 1
+
+      - name: Verify existing functions are unchanged
+        if: always() && env.MODE == 'deploy' && steps.preflight.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcloud functions list --project="$PROJECT" --format=json > "$RUNNER_TEMP/after.json"
+          node - <<'JS'
+          const fs = require('fs');
+          const { RUNNER_TEMP: tmp, PROJECT, REGION, TARGET } = process.env;
+          const map = f => new Map(JSON.parse(fs.readFileSync(`${tmp}/${f}`, 'utf8')).map(x => [x.name, x.updateTime]));
+          const before = map('before.json'), after = map('after.json');
+          const target = `projects/${PROJECT}/locations/${REGION}/functions/${TARGET}`;
+          const changed = [...before].filter(([n, t]) => after.get(n) !== t).map(([n]) => n.split('/').pop());
+          const added = [...after.keys()].filter(n => !before.has(n));
+          const extra = added.filter(n => n !== target).map(n => n.split('/').pop());
+          console.log(`TARGET_PRESENT=${after.has(target)}`);
+          if (changed.length || extra.length) {
+            console.log(`EXISTING_UNCHANGED=FAIL changed=${changed.join(',')} added=${extra.join(',')}`);
+            process.exit(1);
+          }
+          console.log(`EXISTING_UNCHANGED=PASS count=${before.size}`);
+          JS

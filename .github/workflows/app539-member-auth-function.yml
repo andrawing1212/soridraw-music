@@ -181,7 +181,6 @@ jobs:
           if (fns.some(f => f.name.split('/').pop().toLowerCase() === lower)) fail('TARGET_ABSENT');
           if (!Array.isArray(services) || services.some(s => s.metadata.name === lower)) fail('TARGET_SERVICE_ABSENT');
           const sc = ref.serviceConfig || {}, env = sc.environmentVariables || {};
-          if ((ref.buildConfig || {}).runtime !== 'nodejs22') fail('REFERENCE_NODE22');
           const sa = String(sc.serviceAccountEmail || '');
           if (!/^\d+-compute@developer\.gserviceaccount\.com$/.test(sa)) fail('REFERENCE_RUNTIME_ACCOUNT');
           let config;

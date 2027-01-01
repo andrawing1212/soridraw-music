@@ -2,7 +2,7 @@
  * 팝업 등장·닫힘 효과 표. motion 요소에 popup="이름"을 주면 lib/scaledMotion.tsx가 적용하고 '팝업창' 배율을 곱한다.
  *
  * - 값은 2664ffa58(체감 속도용 일괄 제거) 직전의 팝업별 원래 디자인·타이밍이다. 새로 정한 값이 아니다.
- * - 예외: Workspace 팝업은 workspaceBackdrop/workspaceModal 한 기준만 쓴다. 팝업별 효과를 새로 만들지 않는다.
+ * - 배경은 모든 팝업이 backdrop 하나를 쓴다(PopupLayer). Workspace 패널은 workspaceModal 한 기준만 쓴다.
  *   배경 밝기·blur는 index.css의 .soridraw-popup-backdrop이 정한다.
  * - 원래 효과가 없던 팝업은 같은 화면의 형제 팝업 값을 그대로 쓴다(noteDialog, menu).
  * - 독립 overlay의 opacity와 최소 transform(y, scale)만 쓴다. 크기·위치 같은 레이아웃 속성은 넣지 않는다.
@@ -14,11 +14,9 @@ type PopupEffect = { from: Pose; exit?: Pose; transition?: Record<string, unknow
 const SOFT = [0.22, 1, 0.36, 1];
 
 const effects = {
-  // 배경(dim)
+  // 배경(dim): Library 상세창 기준 하나만 쓴다.
   backdrop: { from: { opacity: 0 } },
-  backdropFast: { from: { opacity: 0 }, transition: { duration: 0.16 } },
   // Workspace(Studio) 팝업 공통
-  workspaceBackdrop: { from: { opacity: 0 }, transition: { duration: 0.15, ease: 'easeOut' } },
   workspaceModal: { from: { opacity: 0, scale: 0.97, y: 10 }, transition: { duration: 0.18, ease: 'easeOut' } },
   scaleDialog: { from: { opacity: 0, scale: 0.95 } },
   vocalTone: { from: { opacity: 0, y: -6 }, transition: { duration: 0.14, ease: 'easeOut' } },

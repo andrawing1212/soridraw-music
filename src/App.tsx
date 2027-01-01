@@ -223,7 +223,7 @@ import {
 } from 'lucide-react';
 import { Compass as ExploreCompass } from 'lucide-react';
 import PageFade from './components/PageFade';
-import { motion, AnimatePresence, PopupFrame, PopupPresence, useIsPresent } from './lib/scaledMotion';
+import { motion, AnimatePresence, PopupFrame, PopupLayer, PopupPresence, useIsPresent } from './lib/scaledMotion';
 import { scaleAnimationMs } from './lib/animationScale';
 import { createPortal } from 'react-dom';
 import { buildPreviewSongIntent, renderPreviewCards } from './services/songPreviewEngine';
@@ -8947,7 +8947,6 @@ function App() {
   const [isStructureModalOpen, setIsStructureModalOpen] = useState(false);
   const genreModalHistoryPushedRef = useRef(false);
   const storyboardModalHistoryPushedRef = useRef(false);
-  const storyboardModalBackdropMouseDownRef = useRef(false);
   const storyboardOpenTimerRef = useRef<number | null>(null);
   const [isStoryboardOpening, setIsStoryboardOpening] = useState(false);
   const [showStoryboardTitleTooltip, setShowStoryboardTitleTooltip] = useStableHoverTooltip(60);
@@ -8955,7 +8954,6 @@ function App() {
   const [isGlobalSearchOpening, setIsGlobalSearchOpening] = useState(false);
   const globalSearchOpenTimerRef = useRef<number | null>(null);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
-  const globalSearchBackdropMouseDownRef = useRef(false);
   const globalSearchModalHistoryPushedRef = useRef(false);
   const [activeGenreGroupId, setActiveGenreGroupId] = useState<string | null>(null);
 
@@ -10074,8 +10072,6 @@ const toggleCycleVariantSelection = (
       genreModalHistoryPushedRef.current = false;
       globalSearchModalHistoryPushedRef.current = false;
       storyboardModalHistoryPushedRef.current = false;
-      globalSearchBackdropMouseDownRef.current = false;
-      storyboardModalBackdropMouseDownRef.current = false;
       unlockGlobalSearchScrollLock();
       window.dispatchEvent(new CustomEvent(SORIDRAW_CLOSE_STUDIO_MODALS_EVENT));
       window.requestAnimationFrame(() => {
@@ -20754,21 +20750,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
 
       {isGlobalSearchOpen && (
         <Portal>
-          <motion.div motionScale="popup"
-            className="fixed inset-0 z-[10000] flex items-start justify-center overflow-hidden overscroll-none bg-black/35 backdrop-blur-[1px] px-3 pb-5 pt-10 sm:pt-14"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onPointerDown={(event) => {
-              globalSearchBackdropMouseDownRef.current = event.target === event.currentTarget;
-            }}
-            onPointerUp={(event) => {
-              if (globalSearchBackdropMouseDownRef.current && event.target === event.currentTarget) {
-                closeGlobalSearchModal();
-              }
-              globalSearchBackdropMouseDownRef.current = false;
-            }}
-          >
+          <PopupLayer
+            className="fixed inset-0 z-[10000] flex items-start justify-center overflow-hidden overscroll-none px-3 pb-5 pt-10 sm:pt-14"
+            onDismiss={() => closeGlobalSearchModal()}>
             <motion.div motionScale="popup"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -20920,7 +20904,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                 )}
               </div>
             </motion.div>
-          </motion.div>
+          </PopupLayer>
         </Portal>
       )}
 
@@ -20928,13 +20912,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       <AnimatePresence>
         {isAuthModalOpen && !user && (
           <Portal>
-            <div
+            <PopupLayer
               className="fixed inset-0 z-[120] flex items-center justify-center px-4 py-6"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget) closeAuthModal();
-              }}
-            >
-              <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/68 backdrop-blur-md" />
+              onDismiss={() => closeAuthModal()}>
               <motion.div motionScale="popup"
                 initial={{ opacity: 0, y: 18, scale: 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -21104,7 +21084,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   </div>
                 </div>
               </motion.div>
-            </div>
+            </PopupLayer>
           </Portal>
         )}
       </AnimatePresence>
@@ -21893,24 +21873,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
             <AnimatePresence>
               {isSituationExpanded && (
                 <Portal>
-                  <motion.div
-                    popup="workspaceBackdrop"
-                    className="soridraw-popup-backdrop fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden overscroll-none px-3 py-5"
-                    onPointerDown={(event) => {
-                      storyboardModalBackdropMouseDownRef.current = event.target === event.currentTarget;
-                    }}
-                    onPointerUp={(event) => {
-                      if (storyboardModalBackdropMouseDownRef.current && event.target === event.currentTarget) {
-                        storyboardModalBackdropMouseDownRef.current = false;
-                        applyStoryboardModal();
-                        return;
-                      }
-                      storyboardModalBackdropMouseDownRef.current = false;
-                    }}
-                    onPointerCancel={() => {
-                      storyboardModalBackdropMouseDownRef.current = false;
-                    }}
-                  >
+                  <PopupLayer
+                    className="fixed inset-0 z-[9999] flex items-center justify-center overflow-hidden overscroll-none px-3 py-5"
+                    onDismiss={() => applyStoryboardModal()}>
                     <motion.div
                       popup="workspaceModal"
                       className="soridraw-studio-storyboard-modal-panel storyboard-tone-flat-panel w-full max-w-4xl max-h-[88vh] overflow-hidden overscroll-contain rounded-[28px] bg-[var(--card-bg)] shadow-[0_24px_70px_rgba(0,0,0,0.66)]"
@@ -22056,7 +22021,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                         </section>
                       </div>
                     </motion.div>
-                  </motion.div>
+                  </PopupLayer>
                 </Portal>
               )}
             </AnimatePresence>
@@ -24175,13 +24140,9 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
       <AnimatePresence>
         {isRecentSongEditOpen && recentSongEditDraft && (
           <Portal>
-            <motion.div
-              popup="workspaceBackdrop"
-              className="soridraw-popup-backdrop fixed inset-0 z-[260] flex items-center justify-center px-4 py-6"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget) closeRecentSongEditor();
-              }}
-            >
+            <PopupLayer
+              className="fixed inset-0 z-[260] flex items-center justify-center px-4 py-6"
+              onDismiss={() => closeRecentSongEditor()}>
               <motion.div
                 popup="workspaceModal"
                 className="w-full max-w-3xl max-h-[88vh] overflow-hidden rounded-3xl border border-[#cd8c31]/25 bg-[var(--card-bg)] shadow-[0_28px_90px_rgba(0,0,0,0.58)] flex flex-col"
@@ -24308,7 +24269,7 @@ const isGlobalSearchSelectionClearable = subGenre.length > 0 || selectedStyles.l
                   </button>
                 </div>
               </motion.div>
-            </motion.div>
+            </PopupLayer>
           </Portal>
         )}
       </AnimatePresence>
@@ -24920,9 +24881,9 @@ function GuideModal({ isOpen, onClose, applyTemplate }: { isOpen: boolean; onClo
     <Portal>
       <AnimatePresence>
       {isOpen && (
-      <PopupFrame className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <PopupFrame className="soridraw-popup-layer fixed inset-0 z-[100] flex items-center justify-center p-4">
         <motion.div 
-          popup="workspaceBackdrop"
+          popup="backdrop"
           onClick={onClose}
           className="soridraw-popup-backdrop absolute inset-0"
         />
@@ -25038,16 +24999,12 @@ const SongPreviewPopup: React.FC<SongPreviewPopupProps> = ({ isOpen, onClose, de
               isMobile ? "px-3 py-4" : "px-4 sm:px-6 py-6"
             }`}
             style={{ WebkitTapHighlightColor: 'transparent', userSelect: 'text', WebkitUserSelect: 'text' }}
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) onClose();
-            }}
           >
-            <motion.div motionScale="popup"
+            <motion.div
+              {...(isMobile
+                ? { motionScale: 'popup' as const, initial: { opacity: 1 }, animate: { opacity: 1 }, exit: { opacity: 1 } }
+                : { popup: 'backdrop' as const })}
               key="song-preview-backdrop"
-              initial={backdropVariants.initial}
-              animate={backdropVariants.animate}
-              exit={backdropVariants.exit}
-              transition={backdropTransition}
               className={
                 isMobile
                   ? "soridraw-popup-backdrop soridraw-popup-backdrop--dim-only absolute inset-0 cursor-pointer"
@@ -25506,11 +25463,9 @@ function GenreSelectModal({
   if (!group) return null;
 
   return (
-    <motion.div
-      popup="workspaceBackdrop"
-      className="soridraw-popup-backdrop fixed inset-0 z-[120] flex items-center justify-center px-4"
-      onClick={onClose}
-    >
+    <PopupLayer
+      className="fixed inset-0 z-[120] flex items-center justify-center px-4"
+      onDismiss={() => onClose()}>
       <motion.div
         popup="workspaceModal"
         className="w-full max-w-md rounded-3xl bg-[var(--card-bg)] border border-[var(--border-color)] shadow-2xl overflow-hidden"
@@ -25561,7 +25516,7 @@ function GenreSelectModal({
           })}
         </div>
       </motion.div>
-    </motion.div>
+    </PopupLayer>
   );
 }
 
@@ -26142,7 +26097,6 @@ function CycleKeywordPopup({
   const hasChanges = normalizeIds(localSelected) !== normalizeIds(initialSelectedRef.current) || normalizeIds(localOtherSelected) !== normalizeIds(initialOtherSelectedRef.current);
   const highlightedVariantIdSet = useMemo(() => new Set(highlightedVariantIds), [highlightedVariantIds]);
   const sectionAccent = getStudioSectionAccent(title);
-  const cyclePopupBackdropPointerDownRef = useRef(false);
   const isClosingRef = useRef(false);
   const popCycleKeywordHistoryEntry = useCallback(() => {
     if (!window.history.state?.cycleKeywordPopup) return;
@@ -26274,22 +26228,12 @@ function CycleKeywordPopup({
 
   return (
     <Portal>
-      <PopupFrame className="fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none">
+      <PopupFrame className="soridraw-popup-layer fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none">
         <motion.div
-          popup="workspaceBackdrop"
-          className="soridraw-popup-backdrop absolute inset-0 transition-none"
-          onPointerDown={() => {
-            cyclePopupBackdropPointerDownRef.current = true;
-          }}
-          onPointerUp={() => {
-            if (cyclePopupBackdropPointerDownRef.current) {
-              cyclePopupBackdropPointerDownRef.current = false;
-              applyChangesAndClose();
-              return;
-            }
-            cyclePopupBackdropPointerDownRef.current = false;
-          }}
-          onPointerCancel={() => { cyclePopupBackdropPointerDownRef.current = false; }}
+          popup="backdrop"
+          className="soridraw-popup-backdrop absolute inset-0"
+          // click에서 닫는다. pointerup에서 닫으면 같은 터치의 click이 뒤 화면으로 넘어간다.
+          onClick={() => applyChangesAndClose()}
         />
         <motion.div
           popup="workspaceModal"
@@ -27054,7 +26998,6 @@ function SongStructureIntegratedControlComponent({
   const contentRef = useRef<HTMLDivElement>(null);
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
   const customModalHistoryPushedRef = useRef(false);
-  const customModalBackdropMouseDownRef = useRef(false);
   const [draftStructure, setDraftStructure] = useState<CustomSectionItem[]>([]);
   const initialDraftStructureRef = useRef<CustomSectionItem[]>([]);
   const [selectedInsertIndex, setSelectedInsertIndex] = useState<number | null>(null);
@@ -27075,10 +27018,8 @@ function SongStructureIntegratedControlComponent({
   const [editingSavedStructureId, setEditingSavedStructureId] = useState<string | null>(null);
   const [isSaveStructureModalOpen, setIsSaveStructureModalOpen] = useState(false);
   const saveStructureModalHistoryPushedRef = useRef(false);
-  const saveStructureModalBackdropMouseDownRef = useRef(false);
   const [isSavedSectionsModalOpen, setIsSavedSectionsModalOpen] = useState(false);
   const savedSectionsModalHistoryPushedRef = useRef(false);
-  const savedSectionsModalBackdropMouseDownRef = useRef(false);
   const [structureSearch, setStructureSearch] = useState('');
   const [structureFilter, setStructureFilter] = useState<'all' | 'like' | 'dislike'>('all');
   const [deleteConfirmPresetId, setDeleteConfirmPresetId] = useState<string | null>(null);
@@ -27090,7 +27031,6 @@ function SongStructureIntegratedControlComponent({
   const [editingCustomSectionId, setEditingCustomSectionId] = useState<string | null>(null);
   const [customSectionDraft, setCustomSectionDraft] = useState({ labelKo: '', labelEn: '' });
   const customSectionEditorHistoryPushedRef = useRef(false);
-  const customSectionEditorBackdropMouseDownRef = useRef(false);
   const [sectionLibraryFilter, setSectionLibraryFilter] = useState<'all' | 'basic' | 'my'>('all');
   const [isCustomSectionConverting, setIsCustomSectionConverting] = useState(false);
   const [clearedStructureTagSnapshot, setClearedStructureTagSnapshot] = useState<{ id: string; tags: string[] }[] | null>(null);
@@ -27874,10 +27814,6 @@ function SongStructureIntegratedControlComponent({
 
   useEffect(() => {
     const resetTransientPointerState = () => {
-      customSectionEditorBackdropMouseDownRef.current = false;
-      customModalBackdropMouseDownRef.current = false;
-      saveStructureModalBackdropMouseDownRef.current = false;
-      savedSectionsModalBackdropMouseDownRef.current = false;
       stopManualReorderDrag();
     };
 
@@ -28852,24 +28788,9 @@ function SongStructureIntegratedControlComponent({
       <Portal>
       <AnimatePresence>
         {isCustomModalOpen && (
-          <motion.div
-            popup="workspaceBackdrop"
-            className="soridraw-popup-backdrop studio-section-custom-modal-backdrop fixed inset-0 z-[140] flex items-center justify-center px-4 overscroll-none"
-            onPointerDown={(e) => {
-              customModalBackdropMouseDownRef.current = e.target === e.currentTarget;
-            }}
-            onPointerUp={(e) => {
-              if (customModalBackdropMouseDownRef.current && e.target === e.currentTarget) {
-                customModalBackdropMouseDownRef.current = false;
-                handleApplyCustomStructure();
-                return;
-              }
-              customModalBackdropMouseDownRef.current = false;
-            }}
-            onPointerCancel={() => {
-              customModalBackdropMouseDownRef.current = false;
-            }}
-          >
+          <PopupLayer
+            className="studio-section-custom-modal-backdrop fixed inset-0 z-[140] flex items-center justify-center px-4 overscroll-none"
+            onDismiss={() => handleApplyCustomStructure()}>
             <motion.div
               popup="workspaceModal"
               className="studio-section-custom-modal-panel w-full max-w-4xl h-[86vh] rounded-3xl bg-[var(--card-bg)] border border-[var(--modal-soft-border)] shadow-2xl overflow-hidden flex flex-col"
@@ -29011,17 +28932,9 @@ function SongStructureIntegratedControlComponent({
 
                   <AnimatePresence>
                   {isCustomSectionEditorOpen && (
-                    <motion.div
-                      popup="workspaceBackdrop"
-                      className="soridraw-popup-backdrop fixed inset-0 z-[185] flex items-center justify-center px-4"
-                      onMouseDown={(e) => { customSectionEditorBackdropMouseDownRef.current = e.target === e.currentTarget; }}
-                      onClick={(e) => {
-                        if (customSectionEditorBackdropMouseDownRef.current && e.target === e.currentTarget) {
-                          void saveCustomSectionDefinition();
-                        }
-                        customSectionEditorBackdropMouseDownRef.current = false;
-                      }}
-                    >
+                    <PopupLayer
+                      className="fixed inset-0 z-[185] flex items-center justify-center px-4"
+                      onDismiss={() => { void saveCustomSectionDefinition(); }}>
                       <motion.div
                         popup="workspaceModal"
                         className="w-[min(92vw,460px)] rounded-2xl border border-black/20 bg-[var(--card-bg)] shadow-2xl p-4 space-y-3"
@@ -29065,7 +28978,7 @@ function SongStructureIntegratedControlComponent({
                           <button type="button" onClick={saveCustomSectionDefinition} disabled={isCustomSectionConverting} className="py-2.5 rounded-xl bg-[#FFB400] border border-black/20 text-sm font-bold text-[#171717] disabled:opacity-60">{isCustomSectionConverting ? '자동 변환 중...' : '저장'}</button>
                         </div>
                       </motion.div>
-                    </motion.div>
+                    </PopupLayer>
                   )}
                   </AnimatePresence>
                 </div>
@@ -29378,20 +29291,14 @@ function SongStructureIntegratedControlComponent({
               </div>
               </div>
             </motion.div>
-          </motion.div>
+          </PopupLayer>
         )}
       </AnimatePresence>
       <AnimatePresence>
         {isSavedSectionsModalOpen && (
-          <motion.div
-            popup="workspaceBackdrop"
-            className="soridraw-popup-backdrop fixed inset-0 z-[190] flex items-center justify-center px-4"
-            onMouseDown={(e) => { savedSectionsModalBackdropMouseDownRef.current = e.target === e.currentTarget; }}
-            onClick={(e) => {
-              if (savedSectionsModalBackdropMouseDownRef.current && e.target === e.currentTarget) closeSavedSectionsModal();
-              savedSectionsModalBackdropMouseDownRef.current = false;
-            }}
-          >
+          <PopupLayer
+            className="fixed inset-0 z-[190] flex items-center justify-center px-4"
+            onDismiss={() => closeSavedSectionsModal()}>
             <motion.div
               popup="workspaceModal"
               className="w-[min(94vw,440px)] h-[82vh] rounded-3xl bg-[var(--card-bg)] border border-[var(--modal-soft-border)] shadow-2xl overflow-hidden flex flex-col"
@@ -29415,22 +29322,14 @@ function SongStructureIntegratedControlComponent({
                 {renderSavedSectionPanel(true)}
               </div>
             </motion.div>
-          </motion.div>
+          </PopupLayer>
         )}
       </AnimatePresence>
       <AnimatePresence>
         {isSaveStructureModalOpen && (
-          <motion.div
-            popup="workspaceBackdrop"
-            className="soridraw-popup-backdrop fixed inset-0 z-[190] flex items-center justify-center px-4"
-            onMouseDown={(e) => {
-              saveStructureModalBackdropMouseDownRef.current = e.target === e.currentTarget;
-            }}
-            onClick={(e) => {
-              if (saveStructureModalBackdropMouseDownRef.current && e.target === e.currentTarget) closeSaveStructureModal();
-              saveStructureModalBackdropMouseDownRef.current = false;
-            }}
-          >
+          <PopupLayer
+            className="fixed inset-0 z-[190] flex items-center justify-center px-4"
+            onDismiss={() => closeSaveStructureModal()}>
             <motion.div
               popup="workspaceModal"
               className="w-full max-w-md rounded-2xl bg-[var(--card-bg)] border border-black/20/35 shadow-2xl overflow-hidden"
@@ -29480,7 +29379,7 @@ function SongStructureIntegratedControlComponent({
                 </div>
               </div>
             </motion.div>
-          </motion.div>
+          </PopupLayer>
         )}
       </AnimatePresence>
       <PopupPresence>
@@ -29679,8 +29578,6 @@ function TagEditModal({
   const [isCustomTagConverting, setIsCustomTagConverting] = useState(false);
   const tagModalHistoryPushedRef = useRef(false);
   const customTagEditorHistoryPushedRef = useRef(false);
-  const tagModalBackdropMouseDownRef = useRef(false);
-  const customTagEditorBackdropMouseDownRef = useRef(false);
   const customSectionDef = customSections.find((item) => item.label === section);
   const isInstrumental = section === 'Instrumental' || section === 'Interlude' || section === 'Solo' || Boolean(customSectionDef?.isInstrumental);
   const pointSoundTagSet = useMemo(() => new Set(pointSoundTags), [pointSoundTags]);
@@ -29944,17 +29841,9 @@ function TagEditModal({
   if (!isOpen) return null;
 
   return (
-    <motion.div
-      popup="workspaceBackdrop"
-      className="soridraw-popup-backdrop fixed inset-0 z-[160] flex items-center justify-center px-4"
-      onMouseDown={(e) => {
-        tagModalBackdropMouseDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (tagModalBackdropMouseDownRef.current && e.target === e.currentTarget) closeTagModal();
-        tagModalBackdropMouseDownRef.current = false;
-      }}
-    >
+    <PopupLayer
+      className="fixed inset-0 z-[160] flex items-center justify-center px-4"
+      onDismiss={() => closeTagModal()}>
       <motion.div
         popup="workspaceModal"
         className="w-full max-w-md rounded-3xl bg-[var(--card-bg)] border border-[var(--border-color)] shadow-2xl overflow-hidden"
@@ -30082,15 +29971,9 @@ function TagEditModal({
 
           <AnimatePresence>
           {showCustomTagEditor && (
-            <motion.div
-              popup="workspaceBackdrop"
-              className="soridraw-popup-backdrop fixed inset-0 z-[185] flex items-center justify-center px-4"
-              onMouseDown={(e) => { customTagEditorBackdropMouseDownRef.current = e.target === e.currentTarget; }}
-              onClick={(e) => {
-                if (customTagEditorBackdropMouseDownRef.current && e.target === e.currentTarget) closeCustomTagEditor();
-                customTagEditorBackdropMouseDownRef.current = false;
-              }}
-            >
+            <PopupLayer
+              className="fixed inset-0 z-[185] flex items-center justify-center px-4"
+              onDismiss={() => closeCustomTagEditor()}>
               <motion.div
                 popup="workspaceModal"
                 className="w-[min(92vw,420px)] rounded-2xl border border-black/20 bg-[var(--card-bg)] shadow-2xl p-4 space-y-3"
@@ -30128,7 +30011,7 @@ function TagEditModal({
                   <button type="button" onClick={addCustomSectionTag} disabled={isCustomTagConverting} className="py-2.5 rounded-xl bg-[#FFB400] border border-black/20 text-sm font-bold text-[#171717] disabled:opacity-60">{isCustomTagConverting ? '자동 변환 중...' : '저장'}</button>
                 </div>
               </motion.div>
-            </motion.div>
+            </PopupLayer>
           )}
           </AnimatePresence>
 
@@ -30152,7 +30035,7 @@ function TagEditModal({
           </div>
         </div>
       </motion.div>
-    </motion.div>
+    </PopupLayer>
   );
 }
 
@@ -31123,7 +31006,6 @@ function VocalControlComponent({
   const editingVocalMember = editingVocalMemberIndex >= 0 ? vocalMembers[editingVocalMemberIndex] : null;
   const [localVocalCharacterDraft, setLocalVocalCharacterDraft] = useState<NonNullable<VocalMember['character']>>({});
   const initialVocalCharacterRef = useRef<NonNullable<VocalMember['character']>>({});
-  const vocalCharacterBackdropPointerDownRef = useRef(false);
   const vocalCharacterCloseFromHistoryRef = useRef(false);
   const vocalCharacterTouchStartYRef = useRef<number | null>(null);
 
@@ -31171,7 +31053,6 @@ function VocalControlComponent({
     const handleCloseStudioModals = () => {
       setEditingVocalMemberId(null);
       setActiveVocalTonePopup(null);
-      vocalCharacterBackdropPointerDownRef.current = false;
       vocalCharacterCloseFromHistoryRef.current = false;
     };
     window.addEventListener(SORIDRAW_CLOSE_STUDIO_MODALS_EVENT, handleCloseStudioModals);
@@ -31950,22 +31831,9 @@ function VocalControlComponent({
       <AnimatePresence>
         {editingVocalMember && (
           <Portal>
-            <motion.div
-              className="soridraw-popup-backdrop fixed inset-0 z-[10000] flex items-center justify-center px-4 py-6 overscroll-none"
-              popup="workspaceBackdrop"
-              onPointerDown={(e) => {
-                vocalCharacterBackdropPointerDownRef.current = e.target === e.currentTarget;
-              }}
-              onPointerUp={(e) => {
-                if (vocalCharacterBackdropPointerDownRef.current && e.target === e.currentTarget) {
-                  vocalCharacterBackdropPointerDownRef.current = false;
-                  applyVocalCharacterAndClose();
-                  return;
-                }
-                vocalCharacterBackdropPointerDownRef.current = false;
-              }}
-              onPointerCancel={() => { vocalCharacterBackdropPointerDownRef.current = false; }}
-            >
+            <PopupLayer
+              className="fixed inset-0 z-[10000] flex items-center justify-center px-4 py-6 overscroll-none"
+              onDismiss={() => applyVocalCharacterAndClose()}>
               <motion.div
                 popup="workspaceModal"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -32141,7 +32009,7 @@ function VocalControlComponent({
                 </div>
 
               </motion.div>
-            </motion.div>
+            </PopupLayer>
           </Portal>
         )}
       </AnimatePresence>

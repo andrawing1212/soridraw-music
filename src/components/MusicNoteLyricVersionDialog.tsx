@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2 } from 'lucide-react';
-import { motion, useIsPresent } from '../lib/scaledMotion';
+import { motion, useIsPresent, PopupLayer } from '../lib/scaledMotion';
 import { cn } from '../lib/utils';
 import {
   GENERATION_NUMBERS, describeLyricEntry, linkedEditLetters, lyricHiddenEntryLabel, lyricVersionLabel, lyricVersionParentLabel,
@@ -18,10 +18,10 @@ export function NoteVersionDialogShell({ label, title, children, actions, onClos
     return () => window.removeEventListener('keydown', onKey, true);
   }, [busy, onClose, isPresent]);
   return createPortal(
-    <motion.div popup="backdropFast" data-selection-keep="true" data-floating-menu="true"
-      className="fixed inset-0 z-[530] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm"
+    <PopupLayer data-selection-keep="true" data-floating-menu="true"
+      className="fixed inset-0 z-[530] flex items-center justify-center overflow-y-auto p-4"
       onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget && !busy) onClose(); }}>
+      onClick={(event) => event.stopPropagation()} onDismiss={() => { if (!busy) onClose(); }}>
       <motion.div popup="noteDialog" className="soridraw-lyric-version-dialog relative w-[calc(100vw-2rem)] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#1a1a1a] p-5 text-white shadow-[0_24px_70px_rgba(0,0,0,0.78),0_0_30px_rgba(0,0,0,0.36)] md:w-max md:min-w-[26rem] md:max-w-[min(46rem,calc(100vw-4rem))] md:p-6"
         role="dialog" aria-modal="true" aria-label={label}
         onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
@@ -29,7 +29,7 @@ export function NoteVersionDialogShell({ label, title, children, actions, onClos
         <div className="break-words text-sm font-medium leading-6 text-white/80">{children}</div>
         <div className="mt-5 flex flex-col gap-2 md:flex-row-reverse md:justify-start">{actions}</div>
       </motion.div>
-    </motion.div>, document.body);
+    </PopupLayer>, document.body);
 }
 export const noteDialogPrimary = 'flex items-center justify-center gap-2 rounded-xl bg-[#75464B] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#86555B] disabled:opacity-50';
 export const noteDialogSecondary = 'flex items-center justify-center rounded-xl bg-[#444447] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#555559] disabled:opacity-50';

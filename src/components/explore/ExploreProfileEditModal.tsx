@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PopupLayer, PopupPresence, motion } from '../../lib/scaledMotion';
 import { ImagePlus, Link2, Loader2, Pencil, Plus, RefreshCw, UserRound, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { resolveExploreProfileMediaUrl } from '../../services/exploreProfileMediaUrl';
@@ -384,10 +385,8 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
   };
 
   return (
-    <div className="soridraw-explore-profile-edit-overlay" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !saving && !cropEditor) onClose();
-    }}>
-      <section className={`soridraw-explore-profile-edit-modal${basic ? ' is-basic' : ''}`} role="dialog" aria-modal="true" aria-labelledby="soridraw-profile-edit-title">
+    <PopupLayer className="soridraw-explore-profile-edit-overlay" role="presentation" onDismiss={() => { if (!saving && !cropEditor) onClose(); }}>
+      <motion.section popup="noteDialog" className={`soridraw-explore-profile-edit-modal${basic ? ' is-basic' : ''}`} role="dialog" aria-modal="true" aria-labelledby="soridraw-profile-edit-title">
         <header className="soridraw-explore-profile-edit-header">
           <h2 id="soridraw-profile-edit-title">프로필 편집</h2>
           <button type="button" onClick={onClose} disabled={saving} aria-label="닫기"><X aria-hidden="true" /></button>
@@ -525,16 +524,16 @@ export default function ExploreProfileEditModal({ user, profile, onClose, onSave
             {saving ? <><Loader2 className="soridraw-explore-spinner" aria-hidden="true" /> 저장 중</> : '저장'}
           </button>
         </footer>
-      </section>
+      </motion.section>
 
-      {cropEditor && (
+      <PopupPresence>{cropEditor && (
         <ExploreImageCropModal
           file={cropEditor.file}
           kind={cropEditor.kind}
           onCancel={() => setCropEditor(null)}
           onApply={(blob) => applyEditedImage(cropEditor.kind, blob)}
         />
-      )}
-    </div>
+      )}</PopupPresence>
+    </PopupLayer>
   );
 }

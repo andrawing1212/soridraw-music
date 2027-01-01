@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { PopupFrame } from '../lib/scaledMotion';
 import { CategoryItem, GenreGroupItem } from "../types";
 import { GENRE_HIERARCHY, GENRES } from "../constants";
 import {
@@ -1307,13 +1308,13 @@ function GenreHierarchySelectorComponent({
       {typeof document !== "undefined" && createPortal(
         <AnimatePresence>
           {activeGroup && (
-            <motion.div
+            <PopupFrame
               key="genre-hierarchy-modal"
-              popup="workspaceBackdrop"
-              className="fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none"
+              className="soridraw-popup-layer fixed inset-0 z-[300] flex items-center justify-center p-4 overscroll-none"
             >
-              <div
-                className="soridraw-popup-backdrop absolute inset-0 transition-none"
+              <motion.div
+                popup="backdrop"
+                className="soridraw-popup-backdrop absolute inset-0"
                 onClick={applyModalChanges}
               />
               <motion.div
@@ -1538,7 +1539,7 @@ function GenreHierarchySelectorComponent({
                 </div>
               </div>
             </motion.div>
-          </motion.div>
+          </PopupFrame>
           )}
         </AnimatePresence>,
         document.body

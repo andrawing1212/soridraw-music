@@ -186,7 +186,7 @@ import {inspectMusicNoteDetailDraft} from '../lib/musicNoteGuardedDraft';
 import {readServerMusicNoteTitleRevision} from '../lib/musicNoteTitleRevision';
 import {patchMusicNoteDetailCache} from '../lib/musicNoteDetailCache';
 import {publishExploreMusicNoteTitleAndOptions428} from '../services/explorePublicationService';
-import { AnimatePresence } from '../lib/scaledMotion';
+import { AnimatePresence, PopupLayer, PopupPresence, motion } from '../lib/scaledMotion';
 import '../components/explore/explore.css';
 import { largeCacheGetItem, largeCacheSetItem } from '../lib/largeCacheStore';
 
@@ -6056,7 +6056,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
     const actionBusy = moreActionBusy !== null;
 
     return (
-      <div
+      <PopupLayer
         className="soridraw-explore-more-backdrop"
         role="presentation"
         onPointerDown={(event) => {
@@ -6064,16 +6064,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
             event.stopPropagation();
           }
         }}
-        onClick={(event) => {
-          if (event.target !== event.currentTarget) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!actionBusy) {
-            closeMoreSheet();
-          }
-        }}
-      >
-        <section
+        onDismiss={() => { if (!actionBusy) closeMoreSheet(); }}>
+        <motion.section popup="noteDialog"
           className="soridraw-explore-more-sheet"
           role="dialog"
           aria-modal="true"
@@ -6202,8 +6194,8 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               </div>
             </>
           )}
-        </section>
-      </div>
+        </motion.section>
+      </PopupLayer>
     );
   };
 
@@ -6368,7 +6360,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
   if (curationManageRequested307 && curationAccess307.canCurate) {
     return (
       <main className="soridraw-explore-page soridraw-explore-page--curation-manage-307">
-        {renderMoreSheet()}
+        <PopupPresence>{renderMoreSheet()}</PopupPresence>
         {socialNotice && <div className="soridraw-explore-social-notice" role="status">{socialNotice}</div>}
         <section className="soridraw-explore-profile-toolbar soridraw-explore-curation-toolbar-307">
           <button type="button" onClick={closeCurationManager307} className="soridraw-explore-back-button" aria-label="Explore로 돌아가기">
@@ -6424,14 +6416,11 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
         ?visibleItems690.length:profile.followingCount;
 
     return (
-      <div
+      <PopupLayer
         className="soridraw-explore-connections-backdrop-376"
         role="presentation"
-        onMouseDown={(event) => {
-          if (event.currentTarget === event.target) closeProfileConnections376();
-        }}
-      >
-        <section
+        onDismiss={() => closeProfileConnections376()}>
+        <motion.section popup="noteDialog"
           className="soridraw-explore-connections-modal-376"
           role="dialog"
           aria-modal="true"
@@ -6530,17 +6519,17 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               </>
             )}
           </div>
-        </section>
-      </div>
+        </motion.section>
+      </PopupLayer>
     );
   };
 
   if (profileUid) {
     return (
       <main className="soridraw-explore-page soridraw-explore-page--profile">
-        {renderMoreSheet()}
+        <PopupPresence>{renderMoreSheet()}</PopupPresence>
         {renderPublicationSettingsModal()}
-        {renderProfileConnectionsModal376()}
+        <PopupPresence>{renderProfileConnectionsModal376()}</PopupPresence>
         <section className="soridraw-explore-profile-toolbar">
           <button type="button" onClick={closeProfile} className="soridraw-explore-back-button" aria-label="Explore로 돌아가기">
             <ArrowLeft aria-hidden="true" />
@@ -6635,7 +6624,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
               </div>
             </section>
 
-            {profileEditOpen && user?.uid === profile.uid && (
+            <PopupPresence>{profileEditOpen && user?.uid === profile.uid && (
               <ExploreProfileEditModal
                 user={user}
                 profile={profile}
@@ -6688,7 +6677,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
                   if (nextProfile379.handle) setSearchParams({ profile: `@${nextProfile379.handle}` }, { replace: true });
                 }}
               />
-            )}
+            )}</PopupPresence>
 
             {profileIsOwn && (
               <nav className="soridraw-explore-tabs" aria-label="내 공개 프로필 곡 보기">
@@ -6806,7 +6795,7 @@ export default function ExplorePage({updateFavorite}: {updateFavorite?: Publicat
 
   return (
     <main className="soridraw-explore-page">
-      {renderMoreSheet()}
+      <PopupPresence>{renderMoreSheet()}</PopupPresence>
       {renderPublicationSettingsModal()}
       {socialNotice && <div className="soridraw-explore-social-notice" role="status">{socialNotice}</div>}
       <section className="soridraw-explore-head">

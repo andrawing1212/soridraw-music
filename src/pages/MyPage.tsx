@@ -3,7 +3,7 @@
 // SORIDRAW_892_CACHE_SYNC_VERSION_FOUNDATION
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { playPageFade } from '../lib/pageFade';
-import { motion } from '../lib/scaledMotion';
+import { motion, PopupPresence } from '../lib/scaledMotion';
 import { useLocation } from 'react-router-dom';
 import { useNavigate } from '../lib/musicNoteLeaveGuard1603';
 import StudioPageFrame from '../components/studio/StudioPageFrame';
@@ -1137,7 +1137,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  )}
  </div>
  </div>
- {profileEditTarget && user && profileEditTarget.profile.uid === user.uid && (
+ <PopupPresence>{profileEditTarget && user && profileEditTarget.profile.uid === user.uid && (
  <ExploreProfileEditModal
  key={user.uid}
  variant="basic"
@@ -1149,7 +1149,7 @@ export default function MyPage({ onLogout, isAdminUser, recentHistory, onOpenRec
  onPublicNicknameSaved={(nickname) => patchExplorePublicProfileFirstViewOwnerNickname(user.uid, profileEditTarget.profile.handle || '', nickname)}
  onSaved={handleProfileEditSaved}
  />
- )}
+ )}</PopupPresence>
  </StudioPageFrame>
  );
 }

@@ -49,7 +49,7 @@ assert.match(app, /resumeMusicNoteFavoriteCountDelta\(currentUser\.uid\)/);
 assert.match(countBatch, /const FLUSH_MS = 30_000/);
 assert.match(countBatch, /state\.delta \+= safeDelta/);
 assert.match(countBatch, /favoriteCount: increment\(captured\)/);
-assert.match(countBatch, /if \(!state\.delta\)/);
+assert.match(countBatch, /if \(captured\) await updateDoc/); // #1604: 순증감 0 이면 W0
 assert.equal((countBatch.match(/updateDoc\(/g) || []).length, 1,
   'derived favoriteCount batch must have one bounded Firestore write site');
 

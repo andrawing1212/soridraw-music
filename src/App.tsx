@@ -8020,9 +8020,10 @@ function App() {
       const currentUser = auth.currentUser;
       if (currentUser) {
         const userDocRef = doc(db, 'users', currentUser.uid);
+        // #1604: 강제 로그아웃의 lastLogoutAt 은 서버가 forceLogoutAt 과 같은 값으로 이미 남긴다.
+        // 여기서 덮어쓰면 관리자 화면의 "강제 로그아웃"이 일반 "로그아웃"으로 바뀐다.
         await updateDoc(userDocRef, {
           isOnline: false,
-          lastLogoutAt: Date.now(),
           lastSeenAt: Date.now()
         });
       }
@@ -8329,7 +8330,16 @@ function App() {
         setEmailVerificationGate('required');
         setEmailVerificationMessage('가입이 완료되었습니다. 인증메일을 자동으로 보내고 있습니다.');
       } else {
-        await signInWithEmailAndPassword(auth, email, password);
+        const signedIn = await signInWithEmailAndPassword(auth, email, password);
+        // #1604: 비밀번호를 입력한 실제 로그인에서만 최근 로그인을 1회 기록한다.
+        // 자동 로그인·새로고침은 이 경로를 지나지 않는다. 실패해도 로그인은 유지하며,
+        // 회원 문서가 아직 없으면 기존 누락 문서 생성 경로가 처리한다.
+        const loginAt = Date.now();
+        void updateDoc(doc(db, 'users', signedIn.user.uid), {
+          lastLoginAt: loginAt,
+          lastSeenAt: loginAt,
+          isOnline: true,
+        }).catch((error) => console.warn('Email login record failed:', error));
       }
 
       setAuthPassword('');

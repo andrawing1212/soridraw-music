@@ -651,8 +651,9 @@ export interface AppUserInfo {
   lastPaymentAt?: number;
   
   // Usage info
-  songGeneratedCount: number;
-  favoriteCount: number;
+  // 문서에 값이 없으면 undefined — 0 과 "미확인"을 구분한다.
+  songGeneratedCount?: number;
+  favoriteCount?: number;
   
   // Admin only
   adminMemo?: string;

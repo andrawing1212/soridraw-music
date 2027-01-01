@@ -10,6 +10,7 @@ import {
 import { createMusicNotePrivateLyricHttpP0 } from "./musicNotePrivateLyricHttpP0";
 import { getResolvedGenre } from "./musicNoteResolvedGenreP0";
 import { consumeGeminiInteractionSse } from "./geminiInteractionSse";
+import { isValidMemberAuthTarget, readAdminMemberAuthSnapshot } from "./adminMemberAuthSnapshot1604";
 import {
   buildLibraryOversizeFallbackMarker,
   buildRebuiltLibraryBundle,
@@ -678,6 +679,30 @@ export const getAdminAuthDirectory = onCall(
   }
 );
 
+
+// #1604 candidate. Separate exact-function deployment and read-cost approval required.
+export const getAdminMemberAuthSnapshot = onCall(
+  { region: "us-central1" },
+  async (request) => {
+    const targetUid = request.data?.targetUid;
+    if (!isValidMemberAuthTarget(targetUid)) throw new HttpsError("invalid-argument", "대상 회원 UID가 올바르지 않습니다.");
+    try {
+      return await readAdminMemberAuthSnapshot(request, targetUid, {
+        authorize: async (req) => {
+          const caller = await requireAdminCaller(req, "userManagement");
+          const status = caller.requesterData.accountStatus;
+          if ((status && status !== "active") || caller.requesterData.authDeleted || caller.requesterData.authDisabled === true) {
+            throw new HttpsError("permission-denied", "활성 관리자 계정이 필요합니다.");
+          }
+        },
+        readAuthUser: (uid) => admin.auth().getUser(uid),
+      });
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      throw new HttpsError("unavailable", "인증 정보를 확인하지 못했습니다.");
+    }
+  }
+);
 
 export const getAdminPresence = onCall(
   { region: "us-central1" },

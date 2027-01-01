@@ -193,7 +193,7 @@ test('완전 최소 실행: 단일 호출, 크기·변경 목록 반환, 응답 
 });
 
 test('소스 점검: 경과시간 카운터 존재, 150초 제한 값 미변경', () => {
-  const ui = readFileSync('src/pages/AdminAppSettingsPage.tsx', 'utf8');
+  const ui = readFileSync('src/pages/AdminGeminiDiagnosticsPage.tsx', 'utf8');
   assert.ok(ui.includes('경과 시간: {Math.floor((Date.now() - startedAt) / 1000)}초'));
   const diff = readFileSync('src/services/geminiAdminDiagnostic.ts', 'utf8') + readFileSync('src/services/geminiAdminTrial.ts', 'utf8');
   assert.ok(!/150_?000|setTimeout|AbortController|AbortSignal/.test(diff));
@@ -232,6 +232,6 @@ test('실행 결과에 체크된 옵션 수가 담기고 UI는 미리보기·적
   T.armGeminiDiagCapture('u', true); T.captureGeminiDiagBody('u', 'generateSong', [M], v2Body()); T.setGeminiTrial('u', false);
   const r1 = await D.runGeminiDiagnostic({ uid: 'u', options: { ...off, fullMinimal: true } }, async () => ({ httpStatus: 200, ok: true, code: null, adminDiag: null }));
   assert.equal(r1.requestedOptions, 1); assert.ok(r1.changes.length);
-  const ui = readFileSync('src/pages/AdminAppSettingsPage.tsx', 'utf8');
+  const ui = readFileSync('src/pages/AdminGeminiDiagnosticsPage.tsx', 'utf8');
   assert.ok(ui.includes('previewDiagnostic(') && ui.includes('적용될 변경') && ui.includes('예상 전송 크기') && ui.includes("'적용 여부'") && ui.includes('options: chosen'));
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Crown, Home, Key, LifeBuoy, MessageSquare, SlidersHorizontal, Users } from 'lucide-react';
+import { Activity, Crown, Home, Key, LifeBuoy, Rocket, SlidersHorizontal, Users } from 'lucide-react';
 
 import { useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../firebase';
@@ -12,16 +12,35 @@ import { USER_PROFILE_CACHE_EVENT, isUserProfileCacheStorageKey, readUserProfile
 const SORIDRAW_929_SINGLE_USER_PROFILE_SOURCE = true;
 
 type AdminPageLayoutProps = { title: string; description?: string; actions?: React.ReactNode; children: React.ReactNode; stackActionsOnMobile?: boolean; keepTitleOnOneLine?: boolean };
-type AdminTab = { path: string; label: string; icon: React.ElementType; permission?: AdminPermissionKey; masterOnly?: boolean };
+type AdminLink = { path: string; label: string; permission?: AdminPermissionKey; masterOnly?: boolean };
+type AdminTab = { label: string; icon: React.ElementType; links: AdminLink[] };
 
+// #1604: Suno API 탭만 임시로 숨긴다. 라우트·페이지·권한은 그대로이며 true 로 바꾸면 복원된다.
+const SUNO_API_ADMIN_TAB_VISIBLE: boolean = false;
+
+// 상단 탭 6개(#1604). 링크마다 기존 라우트 권한을 그대로 쓰고, 볼 수 있는 링크가 없으면 탭도 숨긴다.
 const ADMIN_TABS: AdminTab[] = [
-  { path: '/admin/master', label: '마스터 권한', icon: Crown, masterOnly: true },
-  { path: '/admin/users', label: '회원 관리', icon: Users, permission: 'userManagement' },
-  { path: '/admin/suno-api', label: 'Suno API', icon: Key, permission: 'sunoApiManagement' },
-  { path: '/admin/app-settings', label: '앱 설정', icon: SlidersHorizontal, permission: 'appSettings' },
-  { path: '/admin/support', label: '고객지원', icon: LifeBuoy, permission: 'appSettings' },
-  ...(SUPPORT_INQUIRY_ENABLED ? [{ path: '/admin/inquiries', label: '1:1 문의', icon: MessageSquare, permission: 'userManagement' as const }] : []),
-  { path: '/admin/gemini-audit', label: 'Gemini 호출', icon: Activity, permission: 'geminiAudit' },
+  { label: '마스터 권한', icon: Crown, links: [{ path: '/admin/master', label: '마스터 권한', masterOnly: true }] },
+  { label: '회원 관리', icon: Users, links: [{ path: '/admin/users', label: '회원 관리', permission: 'userManagement' }] },
+  ...(SUNO_API_ADMIN_TAB_VISIBLE ? [{ label: 'Suno API', icon: Key, links: [{ path: '/admin/suno-api', label: 'Suno API', permission: 'sunoApiManagement' as const }] }] : []),
+  { label: '앱 설정', icon: SlidersHorizontal, links: [{ path: '/admin/app-settings', label: '앱 설정', permission: 'appSettings' }] },
+  { label: '업데이트 관리', icon: Rocket, links: [{ path: '/admin/updates', label: '업데이트 관리', permission: 'appSettings' }] },
+  {
+    label: '고객지원',
+    icon: LifeBuoy,
+    links: [
+      { path: '/admin/support', label: 'FAQ·공지', permission: 'appSettings' },
+      ...(SUPPORT_INQUIRY_ENABLED ? [{ path: '/admin/inquiries', label: '1:1 문의', permission: 'userManagement' as const }] : []),
+    ],
+  },
+  {
+    label: 'Gemini 관리',
+    icon: Activity,
+    links: [
+      { path: '/admin/gemini-audit', label: '호출 기록', permission: 'geminiAudit' },
+      { path: '/admin/gemini-diagnostics', label: '곡 생성 진단', permission: 'appSettings' },
+    ],
+  },
 ];
 
 const readCachedAdminLayoutHint = (): { staffRole: StaffRole; permissions: AdminPermissions } => {
@@ -78,22 +97,34 @@ export default function AdminPageLayout({ title, description, actions, children,
     };
   }, []);
 
-  const visibleTabs = useMemo(() => ADMIN_TABS.filter((tab) => {
-    if (tab.masterOnly) return staffRole === 'master';
-    if (staffRole === 'master') return true;
-    return Boolean(tab.permission && permissions[tab.permission]);
-  }), [permissions, staffRole]);
+  const visibleTabs = useMemo(() => ADMIN_TABS.map((tab) => ({
+    ...tab,
+    links: tab.links.filter((link) => {
+      if (link.masterOnly) return staffRole === 'master';
+      if (staffRole === 'master') return true;
+      return Boolean(link.permission && permissions[link.permission]);
+    }),
+  })).filter((tab) => tab.links.length > 0), [permissions, staffRole]);
+  const subLinks = visibleTabs.find((tab) => tab.links.some((link) => link.path === location.pathname))?.links ?? [];
 
   return (
     <div data-soridraw-account-page="" className="min-h-screen bg-[var(--bg-primary)] px-4 md:px-6 pt-24 pb-16">
       <div className="max-w-7xl mx-auto space-y-5">
-        <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+        <nav aria-label="관리자 메뉴" data-testid="admin-tabs" className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
           {visibleTabs.map((tab) => {
             const Icon = tab.icon;
-            const active = location.pathname === tab.path;
-            return <button key={tab.path} onClick={() => navigate(tab.path)} className={cn('inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0', active ? 'bg-brand-orange text-white shadow-[0_8px_18px_rgba(249,115,22,0.18)]' : 'bg-btn-bg text-[var(--text-secondary)] hover:bg-btn-hover hover:text-[var(--text-primary)] shadow-btn')}><Icon className="w-3.5 h-3.5" />{tab.label}</button>;
+            const active = tab.links.some((link) => link.path === location.pathname);
+            return <button key={tab.label} type="button" aria-current={active ? 'page' : undefined} onClick={() => { if (!active) navigate(tab.links[0].path); }} className={cn('inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1.5 py-2.5 sm:px-3.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all', active ? 'bg-brand-orange text-white shadow-[0_8px_18px_rgba(249,115,22,0.18)]' : 'bg-btn-bg text-[var(--text-secondary)] hover:bg-btn-hover hover:text-[var(--text-primary)] shadow-btn')}><Icon className="w-3.5 h-3.5 shrink-0" />{tab.label}</button>;
           })}
-        </div>
+        </nav>
+        {subLinks.length > 1 && (
+          <nav aria-label="관리자 하위 메뉴" data-testid="admin-subtabs" className="flex flex-wrap gap-1 rounded-2xl bg-black/20 p-1 sm:w-fit">
+            {subLinks.map((link) => {
+              const active = link.path === location.pathname;
+              return <button key={link.path} type="button" aria-current={active ? 'page' : undefined} onClick={() => navigate(link.path)} className={cn('flex-1 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-black transition-all sm:flex-none', active ? 'bg-white/[0.12] text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]')}>{link.label}</button>;
+            })}
+          </nav>
+        )}
         <div className={cn('flex gap-4', stackActionsOnMobile ? 'flex-col md:flex-row md:items-start md:justify-between' : 'items-start justify-between')}>
           <div className="flex min-w-0 items-start gap-3 md:gap-4">
             <button onClick={() => navigate('/')} className="w-12 h-12 md:w-13 md:h-13 rounded-2xl bg-btn-bg border border-btn-border text-[var(--text-secondary)] hover:text-brand-orange hover:bg-btn-hover transition-all flex items-center justify-center shadow-btn shrink-0" aria-label="홈으로 이동"><Home className="w-5 h-5" /></button>

@@ -1,7 +1,8 @@
 // '업데이트 관리' 탭 (#1603): 새 기능·새 버전의 상태, 기존/신규 비교, 테스트·보류·공개·복구. 서버 호출 0.
 // 버튼은 편집값만 바꾼다. 게시 전에는 어떤 것도 '완료'로 표시하지 않는다.
 import { useState } from 'react';
-import type { FeatureState } from '../../../constants/featureRegistry';
+import { ChevronDown } from 'lucide-react';
+import { FEATURE_STATES, type FeatureState } from '../../../constants/featureRegistry';
 import { useFeatureAccess, useFeatureVersionChoice } from '../../../hooks/useFeatureAccess';
 import FeatureTestBadge from '../../common/FeatureTestBadge';
 import {
@@ -85,7 +86,7 @@ function DeviceVersion({ view, row }: { view: FeatureAdminView; row: FeatureFlag
   );
 }
 
-function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow }) {
+function UpdateCard({ view, row, hidden }: { view: FeatureAdminView; row: FeatureFlagRow; hidden: boolean }) {
   const [confirming, setConfirming] = useState<'public' | 'restore' | null>(null);
   const { definition, current } = row;
   const { key } = definition;
@@ -109,14 +110,24 @@ function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
   ];
   const target = view.getAudience(definition, true);
 
+  // 접힘은 <details> 로만 한다: 닫혀 있어도 내용은 mount 되어 있어 판정·확인 상태가 그대로다.
   return (
-    <li data-testid={`update-row-${key}`} className="rounded-2xl bg-black/15 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-black text-[var(--text-primary)]">{name}</span>
-        <Chip>{KIND_LABELS[definition.kind]}</Chip>
-        <Chip tone={current === 'admin' ? 'accent' : 'plain'}>{UPDATE_STATUS_LABELS[current]}</Chip>
-      </div>
-      <p className="mt-1 text-[11px] text-[var(--text-secondary)]">적용 위치: {location}</p>
+    <li data-testid={`update-row-${key}`} hidden={hidden} className="rounded-2xl bg-black/15">
+      <details className="group">
+      <summary data-testid={`update-summary-${key}`} className="flex cursor-pointer select-none list-none items-center gap-3 p-4 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="break-keep text-sm font-black text-[var(--text-primary)]">{name}</span>
+            <Chip>{KIND_LABELS[definition.kind]}</Chip>
+            <Chip tone={current === 'admin' ? 'accent' : 'plain'}>{UPDATE_STATUS_LABELS[current]}</Chip>
+            {view.draft[key] ? <Chip tone="accent">편집 중</Chip> : null}
+            {view.getAudience(definition).blockedBy ? <Chip tone="warn">상위 설정으로 차단</Chip> : null}
+          </span>
+          <span className="mt-1 block text-[11px] text-[var(--text-secondary)]">적용 위치: {location}</span>
+        </span>
+        <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="border-t border-white/[0.06] px-4 pb-4 pt-2">
       <StatusLines view={view} row={row} labels={UPDATE_STATUS_LABELS} />
       <DeviceVersion view={view} row={row} />
       <div className="mt-3 grid grid-cols-2 gap-1 rounded-2xl bg-black/20 p-1 lg:grid-cols-4">
@@ -160,12 +171,15 @@ function UpdateCard({ view, row }: { view: FeatureAdminView; row: FeatureFlagRow
         </div>
       ) : null}
       <Details view={view} row={row} />
+      </div>
+      </details>
     </li>
   );
 }
 
 export default function UpdateTab({ view }: { view: FeatureAdminView }) {
   const updates = view.rows.filter(isUpdateRow);
+  const [filter, setFilter] = useState<FeatureState | 'all'>('all');
   if (!updates.length) {
     return (
       <p className="rounded-2xl bg-black/15 p-4 text-xs leading-relaxed text-[var(--text-secondary)]">
@@ -173,5 +187,32 @@ export default function UpdateTab({ view }: { view: FeatureAdminView }) {
       </p>
     );
   }
-  return <ul className="space-y-3">{updates.map((row) => <UpdateCard key={row.definition.key} view={view} row={row} />)}</ul>;
+  const count = (state: FeatureState) => updates.filter((row) => row.current === state).length;
+  const filters = [
+    { id: 'all' as const, label: '전체', total: updates.length },
+    ...FEATURE_STATES.filter((state) => count(state) > 0).map((state) => ({ id: state, label: UPDATE_STATUS_LABELS[state], total: count(state) })),
+  ];
+  // 게시로 고른 상태의 항목이 0개가 되면 전체를 보여준다.
+  const active = filters.some((item) => item.id === filter) ? filter : 'all';
+  return (
+    <>
+      <div role="group" aria-label="상태 필터" className="mb-3 flex flex-wrap gap-2">
+        {filters.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            data-filter={item.id}
+            aria-pressed={active === item.id}
+            onClick={() => setFilter(item.id)}
+            className={`rounded-xl px-3 py-2 text-[11px] font-black transition-all ${active === item.id ? SELECTED_CLASS : `bg-white/[0.06] ${IDLE_CLASS}`}`}
+          >
+            {item.label} {item.total}
+          </button>
+        ))}
+      </div>
+      <ul className="space-y-2">
+        {updates.map((row) => <UpdateCard key={row.definition.key} view={view} row={row} hidden={active !== 'all' && row.current !== active} />)}
+      </ul>
+    </>
+  );
 }

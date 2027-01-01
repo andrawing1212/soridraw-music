@@ -1,3 +1,4 @@
+import { createAdminPresenceRequestGate, getDeviceRecordCounts } from '../lib/adminPresenceRequest1604';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
@@ -488,6 +489,7 @@ const PresenceBadge = ({ user, livePresence, displayMode = 'ready' }: { user: Ap
 const DevicePresenceList = ({ user, livePresence, now, backendSchemaReady }: { user: AppUserInfo; livePresence?: LivePresenceSummary; now: number; backendSchemaReady: boolean }) => {
   const devices = livePresence?.devices || [];
   const overallPresence = getPresenceState(user, livePresence, now);
+  const counts = getDeviceRecordCounts(devices, livePresence?.deviceCount || 0, Boolean(getEffectiveAdminPresenceOverride(user, livePresence)));
 
   if (devices.length === 0 && !livePresence) {
     return (
@@ -513,6 +515,8 @@ const DevicePresenceList = ({ user, livePresence, now, backendSchemaReady }: { u
   }
 
   return (
+    <div className="space-y-2">
+      <p className="text-[10px] font-bold text-zinc-400">현재 접속 {counts.connected}개{counts.remaining > 0 ? ' 이상' : ''} · 이전 또는 종료 기록 {counts.historicalShown}개 표시{counts.remaining > 0 ? ' · 미표시 기록 ' + counts.remaining + '개' : ''}</p>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
       {devices.map((device) => {
         const manualOverride = getEffectiveAdminPresenceOverride(user, livePresence);
@@ -553,6 +557,7 @@ const DevicePresenceList = ({ user, livePresence, now, backendSchemaReady }: { u
           </div>
         );
       })}
+    </div>
     </div>
   );
 };
@@ -619,7 +624,24 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [devicePresenceBackendSchemaReady, setDevicePresenceBackendSchemaReady] = useState(false);
   const [localPresenceDiagnostic, setLocalPresenceDiagnostic] = useState<PresenceDiagnostic | null>(() => readPresenceDiagnostic(auth.currentUser?.uid || ''));
   const [visibleCount, setVisibleCount] = useState(ADMIN_PAGE_SIZE);
-  const presenceRequestInFlightRef = useRef(false);
+  const presenceGate = useRef(createAdminPresenceRequestGate());
+  const presenceScope = useRef({ uid: auth.currentUser?.uid, isAdmin, epoch: 0 });
+  if (presenceScope.current.uid !== auth.currentUser?.uid || presenceScope.current.isAdmin !== isAdmin) {
+    presenceScope.current = { uid: auth.currentUser?.uid, isAdmin, epoch: presenceScope.current.epoch + 1 };
+  }
+  const presenceLatestTarget = useRef('');
+  useEffect(() => () => {
+    presenceScope.current.epoch += 1;
+    presenceGate.current.clearPending();
+  }, []);
+  useEffect(() => {
+    presenceGate.current.clearPending();
+    setLivePresence({});
+    setHasPresenceSynced(false);
+    setIsPresenceSyncing(false);
+    setPresenceSyncError(null);
+    setDevicePresenceBackendSchemaReady(false);
+  }, [auth.currentUser?.uid, isAdmin]);
   const detailHistoryRef = useRef(false);
   const editBaselineRef = useRef<EditForm | null>(null);
 
@@ -862,15 +884,21 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     selectedUser?.uid,
   ), [presenceFilter, selectedUser?.uid, usersWithAuth, visibleUsers]);
   const presenceTargetKey = presenceTargetUids.join('|');
+  presenceLatestTarget.current = presenceTargetKey;
 
   const fetchPresence = useCallback(async () => {
     const targetUids = presenceTargetKey ? presenceTargetKey.split('|') : [];
-    if (!isAdmin || !auth.currentUser || targetUids.length === 0 || presenceRequestInFlightRef.current) return;
-    presenceRequestInFlightRef.current = true;
+    const callerUid = auth.currentUser?.uid;
+    if (!isAdmin || !callerUid || targetUids.length === 0 || presenceLatestTarget.current !== presenceTargetKey) return;
+    const epoch = presenceScope.current.epoch;
+    const scopeValid = () => presenceScope.current.epoch === epoch && presenceScope.current.isAdmin && presenceScope.current.uid === callerUid && auth.currentUser?.uid === callerUid;
+    await presenceGate.current.request(JSON.stringify([callerUid, epoch, presenceTargetKey]), async () => {
+    if (!scopeValid() || presenceLatestTarget.current !== presenceTargetKey) return;
     setIsPresenceSyncing(true);
     try {
       const callable = httpsCallable(functions, 'getAdminPresence');
       const response = await callable({ uids: targetUids });
+      if (!scopeValid()) return;
       const payload: any = response.data || {};
       const backendSchemaReady = Number(payload.schemaVersion || 0) >= 2;
       setDevicePresenceBackendSchemaReady(backendSchemaReady);
@@ -921,16 +949,17 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       // because of a small server/client clock difference.
       setPresenceClock(Date.now());
     } catch (error) {
+      if (!scopeValid()) return;
       console.error('Failed to load Realtime presence:', error);
       setLivePresence((previous) => replaceQueriedPresence(previous, targetUids, {}));
       setHasPresenceSynced(false);
       setDevicePresenceBackendSchemaReady(false);
       setPresenceSyncError(error?.message || '접속 상태 서버에 연결하지 못했습니다.');
     } finally {
-      presenceRequestInFlightRef.current = false;
-      setIsPresenceSyncing(false);
+      if (scopeValid()) setIsPresenceSyncing(false);
     }
-  }, [isAdmin, presenceTargetKey]);
+    });
+  }, [isAdmin, presenceTargetKey, auth.currentUser?.uid]);
 
   useEffect(() => {
     if (!isAdmin || !presenceTargetKey) return;
@@ -1502,14 +1531,14 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                     <span className={cn('inline-flex items-center gap-1 font-bold', badge.className)}><span className={cn('w-1.5 h-1.5 rounded-full', badge.dot)} />{badge.label}</span>
                   </div>
                   <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/20 px-3 py-2 md:hidden">
-                    <div className="min-w-0"><PresenceBadge user={user} livePresence={live} displayMode={presenceDisplayMode} />{Boolean(live?.deviceCount) && <p className="mt-0.5 text-[9px] font-bold text-amber-300">{live.deviceCount}개 기기</p>}</div>
+                    <div className="min-w-0"><PresenceBadge user={user} livePresence={live} displayMode={presenceDisplayMode} />{Boolean(live?.deviceCount) && <p className="mt-0.5 text-[9px] font-bold text-amber-300">기기 기록 {live.deviceCount}개</p>}</div>
                     <span className={cn('inline-flex items-center gap-1 text-xs font-black', recentTimeClassName)}><Clock className="w-3.5 h-3.5" />{formatLastSeen(recentTime, presenceClock)}</span>
                   </div>
                 </div>
                 <div className="hidden md:flex w-44 flex-col items-end gap-1.5 shrink-0">
                   <PresenceBadge user={user} livePresence={live} displayMode={presenceDisplayMode} />
                   <span className={cn('text-xs font-black', recentTimeClassName)}>{formatLastSeen(recentTime, presenceClock)}</span>
-                  {Boolean(live?.deviceCount) && <span className="text-[10px] font-bold text-amber-300">{live.deviceCount}개 기기</span>}
+                  {Boolean(live?.deviceCount) && <span className="text-[10px] font-bold text-amber-300">기기 기록 {live.deviceCount}개</span>}
                 </div>
                 <ChevronRight className="w-5 h-5 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:text-brand-orange" />
               </div>
@@ -1598,7 +1627,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                           <PresenceBadge user={selectedUser} livePresence={livePresence[selectedUser.uid]} displayMode={presenceDisplayMode} />
                           <span className={cn('text-sm font-black', getPresenceState(selectedUser, livePresence[selectedUser.uid], presenceClock) === 'loggedOut' ? 'text-zinc-500' : 'text-zinc-100')}>{formatLastSeen(getRecentActivityAt(selectedUser, livePresence[selectedUser.uid]), presenceClock)}</span>
-                          {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="text-[10px] font-bold text-sky-300">{livePresence[selectedUser.uid].deviceCount}개 기기 · 열린 탭 {getEffectiveConnectionCount(selectedUser, livePresence[selectedUser.uid])}개</span>}
+                          {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="text-[10px] font-bold text-sky-300">기기 기록 {livePresence[selectedUser.uid].deviceCount}개 · 열린 탭 {getEffectiveConnectionCount(selectedUser, livePresence[selectedUser.uid])}개</span>}
                         </div>
                       </div>
                       <div className="rounded-2xl bg-black/25 p-3"><span className="inline-flex items-center gap-1 text-[10px] font-bold text-zinc-500"><Music className="w-3 h-3" />누적 생성(근사)</span><p className="mt-1 text-lg font-black text-white">{selectedUser.songGeneratedCount ?? '미확인'}</p></div>
@@ -1613,7 +1642,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                       <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Monitor className="w-4 h-4 text-brand-orange" />기기별 접속 현황</h3>
                       <p className="mt-1.5 text-[10px] font-bold leading-relaxed text-zinc-600">확인된 브라우저 단위 기록입니다. 같은 컴퓨터의 Chrome과 Edge는 별도로 표시하며, 모든 과거 기기 이력을 보장하지 않습니다.</p>
                     </div>
-                    {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="rounded-full border border-sky-400/20 bg-sky-400/10 px-3 py-1 text-[10px] font-black text-sky-300">총 {livePresence[selectedUser.uid].deviceCount}개</span>}
+                    {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="rounded-full border border-sky-400/20 bg-sky-400/10 px-3 py-1 text-[10px] font-black text-sky-300">기록 {livePresence[selectedUser.uid].deviceCount}개</span>}
                   </div>
                   <div className="mt-4">
                     <DevicePresenceList user={selectedUser} livePresence={livePresence[selectedUser.uid]} now={presenceClock} backendSchemaReady={devicePresenceBackendSchemaReady} />

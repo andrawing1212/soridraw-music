@@ -87,14 +87,13 @@ test('client: no persistent cache access and one cancelled consumer cannot stop 
   assert.equal(data.size, 0);
 });
 
-test('client: token failures cool down without automatic retries', async () => {
+test('client: a token error is asked again only on the next selection, never automatically', async () => {
   const { options, calls } = client();
-  let attempts = 0, time = 1;
-  const resolve = createSunoShareResolver({ ...options, now: () => time,
+  let attempts = 0;
+  const resolve = createSunoShareResolver({ ...options,
     getToken: async () => { attempts++; throw Error('unavailable'); } });
   assert.equal(await resolve(short, live()), null);
-  assert.equal(await resolve(short, live()), null);
-  time += 31000;
+  await new Promise(done => setTimeout(done, 20));
   assert.equal(attempts, 1);
   assert.equal(await resolve(short, live()), null);
   assert.equal(attempts, 2);
@@ -113,4 +112,69 @@ test('client: late App Check after timeout does not start a Worker request', asy
   release('late');
   await Promise.resolve();
   assert.equal(calls.length, 0);
+});
+
+// 앱 실행 직후 재생 (#1604): 인증 준비 지연·실패는 링크 실패가 아니다. 모의 타이머·모의 토큰.
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('client: App Check ready after more than 8s still plays, with one Worker request', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { options, calls } = client();
+  let release;
+  const token = new Promise(resolve => { release = resolve; });
+  const resolve = createSunoShareResolver({ ...options, getToken: () => token });
+  const pending = resolve(short, live());
+  await flush();
+  t.mock.timers.tick(12000);
+  await flush();
+  release('app-check');
+  assert.equal(await pending, frame);
+  assert.equal(calls.length, 1);
+});
+
+test('client: waiting for App Check is bounded and shared by a reselection', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { options, calls } = client();
+  let attempts = 0;
+  const resolve = createSunoShareResolver({ ...options, getToken: () => { attempts++; return new Promise(() => {}); } });
+  const first = resolve(short, live());
+  const again = resolve(short, live());
+  await flush();
+  t.mock.timers.tick(20000);
+  assert.deepEqual(await Promise.all([first, again]), [null, null]);
+  assert.equal(attempts, 1);
+  assert.equal(calls.length, 0);
+});
+
+test('client: a token failure is not remembered as a bad link', async () => {
+  const { options, calls } = client();
+  let token = '';
+  const resolve = createSunoShareResolver({ ...options, getToken: async () => token });
+  assert.equal(await resolve(short, live()), null);
+  assert.equal(calls.length, 0);
+  token = 'app-check';
+  assert.equal(await resolve(short, live()), frame);
+  assert.equal(calls.length, 1);
+});
+
+test('client: Worker request still times out after 8s and cools down; 404 stays for 5 minutes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { options } = client();
+  let calls = 0, time = 1, reply = () => new Promise(() => {});
+  const resolve = createSunoShareResolver({ ...options, now: () => time, fetchImpl: async () => { calls++; return reply(); } });
+  const pending = resolve(short, live());
+  await flush();
+  t.mock.timers.tick(8000);
+  assert.equal(await pending, null);
+  assert.equal(await resolve(short, live()), null);
+  assert.equal(calls, 1);
+  time += 31000;
+  reply = () => Response.json({ ok: false }, { status: 404 });
+  assert.equal(await resolve(short, live()), null);
+  time += 31000;
+  assert.equal(await resolve(short, live()), null);
+  assert.equal(calls, 2);
+  time += 5 * 60000;
+  assert.equal(await resolve(short, live()), null);
+  assert.equal(calls, 3);
 });

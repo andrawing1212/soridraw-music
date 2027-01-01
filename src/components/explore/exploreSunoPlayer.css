@@ -90,6 +90,9 @@ body:has(.soridraw-detail-modal-frame) .suno-dock { z-index: 351; }
 .suno-loading-controls i:first-child::after { content:''; margin-left:4px; border-left:16px solid #242426; border-block:10px solid transparent; }
 .suno-loading-controls i:last-child { flex:1; min-width:0; height:4px; border-radius:2px; background:currentColor; }
 .suno-loading-note { top:calc(var(--play-y) + 17px); right:12px; font-size:12px; }
+/* With a note, the dimmed play circle stays and the note takes the gauge's place. */
+.suno-loading[data-note] .suno-loading-controls i:last-child { display:none; }
+.suno-loading[data-note] .suno-loading-note { left:calc(var(--text-x) + 64px); }
 @container (width >= 480px) { .suno-loading { --gap:16px; --time-end:24px; } }
 @container (width >= 640px) { .suno-loading { --time-end:72px; } }
 /* 144px compact frame: lower rows, and art that scales with the width. */

@@ -75,20 +75,21 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   const [resolved, setResolved] = useState<string | null | undefined>(
     () => (short && resolveSunoShare.peek?.(short)) || undefined);
   useEffect(() => {
-    if (!short || resolveSunoShare.peek?.(short)) return;
+    if (!short) return;
+    const cached = resolveSunoShare.peek?.(short);
+    if (cached) { setResolved(cached); return; }
+    // Selecting the same song again after a failure looks it up once more.
+    // An address that already resolved is never replaced.
+    setResolved(current => current || undefined);
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      controller.abort();
-      setResolved(null);
-    }, 8000);
+    // The resolver bounds its own waits, so the lookup always settles.
     void resolveSunoShare(short, controller.signal).then(frame => {
-      clearTimeout(timer);
-      if (!controller.signal.aborted) setResolved(frame);
+      if (!controller.signal.aborted) setResolved(current => current || frame);
     });
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [short]);
+    return () => controller.abort();
+  }, [short, request]);
   const target = known && resolved ? { ...known, frame: resolved } : known;
-  // Looking up a short link shows no text; errors below still do.
+  // Looking up a short link shows the card alone, with a note only once it takes long.
   const resolving = !!short && resolved === undefined;
   const canCollapse = !legacy && canRetainMini && !!target?.frame && !failed;
   // A new request always starts with the official player open. Only an explicit
@@ -97,15 +98,18 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
   // A frame load only says a document arrived, never that playback is ready.
   // This instance is keyed by song, so an earlier song's frame cannot set it.
   const [loaded, setLoaded] = useState(false);
+  const framed = !!target?.frame && !failed;
   const [stalled, setStalled] = useState(false);
   useEffect(() => {
-    if (legacy || loaded) return;
-    const timer = setTimeout(() => setStalled(true), 15000);
+    setStalled(false);
+    if (loaded || (legacy && framed)) return;
+    const timer = setTimeout(() => setStalled(true), framed ? 15000 : 8000);
     return () => clearTimeout(timer);
-  }, [legacy, loaded]);
+  }, [legacy, loaded, framed, request]);
+  // Nothing can be played: the card stays, with its controls inert.
+  const unavailable = !!target && !framed && !resolving;
   const moreButton = useRef<HTMLButtonElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
-  const framed = !!target?.frame && !failed;
   // The frame fades in over the placeholder and takes no input until it does.
   // Its paint state is unknowable cross-origin: it may be usable while load waits
   // on slow resources, so show it after 1s at the latest.
@@ -196,7 +200,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
     </div>
     {target?.frame && !failed ? (!collapsed || mayRetainHiddenPlayback(false)) && <div>
       <iframe title={request.title+' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
-    </div> : !resolving && <p role="status">원본을 열어 주세요.</p>}
+    </div> : (!resolving || stalled) && <p role="status">원본을 열어 주세요.</p>}
   </>;
   return (
     <>
@@ -210,7 +214,7 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
         </span>
         <strong><span>{request.title}</span></strong>
       </button>}
-      {!collapsed && (framed || resolving) && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
+      {!collapsed && target && request.coverUrl && <img className="suno-cover" alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
       {!collapsed && canCollapse && <div className="suno-grab" aria-hidden="true" {...gesture}/>}
       <div ref={toolbar} className="suno-toolbar" data-mini={collapsed} data-requires-rail={!collapsed} {...gesture} onKeyDown={e=>{
         if (moreOpen && e.key==='Escape') {
@@ -239,22 +243,20 @@ function SelectedSunoSong({ request, close, badge, legacy, mini, setMini, railCl
       </div>
       {/* Drawn under the official frame and never takes input: an inert picture
           of the player until the frame's document arrives. */}
-      {!collapsed && (resolving || (framed && !settled)) && <div className="suno-loading">
+      {!collapsed && target && (!framed || !settled) && <div className="suno-loading" data-note={unavailable || stalled || undefined}>
         <span className="suno-loading-art" aria-hidden="true">
           {request.coverUrl && <img alt="" referrerPolicy="no-referrer" src={request.coverUrl}/>}
         </span>
         <strong>{request.title}</strong>
-        {stalled ? <span className="suno-loading-note" role="status">원본을 열어 주세요.</span>
-          : <span className="suno-loading-controls" aria-hidden="true"><i/><i/></span>}
+        <span className="suno-loading-controls" aria-hidden="true"><i/><i/></span>
+        {(unavailable || stalled) && <span className="suno-loading-note" role="status">원본을 열어 주세요.</span>}
       </div>}
       {target?.frame && !failed ? (
         <div key="official-suno-frame" className="suno-frame" hidden={collapsed}>
           <iframe className={shown ? 'suno-ready' : undefined} inert={!shown} title={request.title + ' · Suno'} sandbox={SANDBOX} src={target.frame} referrerPolicy="no-referrer"
             onLoad={() => setLoaded(true)} onError={() => setFailed(true)} />
         </div>
-      ) : !resolving && <p role="status">{failed ? '플레이어를 불러오지 못했습니다. 원본을 열어 주세요.'
-        : target ? '이 단축 링크의 곡 ID를 확인할 수 없습니다. 원본을 열어 주세요.'
-        : '지원하지 않는 Suno 링크입니다.'}</p>}
+      ) : !target && <p role="status">지원하지 않는 Suno 링크입니다.</p>}
     </>
   );
 }

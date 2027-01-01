@@ -16,6 +16,7 @@ import {
   buildFeatureFlagRows,
   buildRestoreChanges,
   describeFeatureFlagServerError,
+  diffFeatureFlagDraft,
   FEATURE_DISPLAY,
   FEATURE_FLAG_PUBLISH_ENABLED,
   FEATURE_STATE_LABELS,
@@ -141,7 +142,10 @@ export default function FeatureFlagPanel({ registry = FEATURE_DEFINITIONS, displ
       ingestFeatureFlagValue(next.value);
       setServer(next);
       setLastPublished(changes);
-      setDraft({});
+      // 게시 결과와 같아진 편집값만 비운다. 되돌리기·모두 비공개에 없던 편집값과 게시 중에 고른 값은 남긴다.
+      setDraft((previous) => Object.fromEntries(
+        diffFeatureFlagDraft(next.snapshot, previous, registry).map(({ key, to }) => [key, to]),
+      ));
       setServerMessage({ ok: true, text: `rev ${next.snapshot.rev}로 게시했습니다.` });
     } catch (error) {
       // 적용됐는지 알 수 없을 수 있다. 다시 확인하기 전에는 게시할 수 없다.

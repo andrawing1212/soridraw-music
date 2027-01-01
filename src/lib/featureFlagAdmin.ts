@@ -147,7 +147,8 @@ export function getVersionChoiceUi({ state, canChoose, choice, legacyVerified }:
 // 등록부(featureRegistry)에 항목을 추가할 때 여기에도 이름을 넣는다(test/featureFlagAdmin 이 누락을 잡는다).
 // legacyVerified 는 "기존 코드가 실제로 남아 있고 신·구 데이터 호환을 확인한" 신규 버전에만 true 로 둔다.
 
-export type FeatureDisplay = Readonly<{ name: string; legacyVerified?: boolean }>;
+/** usageNote: 등록부의 소속(부모) 밖에서도 이 키가 쓰이는 곳이 있을 때 관리자에게 알린다. */
+export type FeatureDisplay = Readonly<{ name: string; legacyVerified?: boolean; usageNote?: string }>;
 export type FeatureDisplayMap = Readonly<Record<string, FeatureDisplay>>;
 
 export const FEATURE_DISPLAY: FeatureDisplayMap = {
@@ -156,10 +157,19 @@ export const FEATURE_DISPLAY: FeatureDisplayMap = {
   'page.musicNote': { name: '뮤직노트' },
   'page.library': { name: '라이브러리' },
   'page.explore': { name: '익스플로어' },
-  'explore.sunoEmbedPlayback': { name: 'Suno 앱 내 재생' },
-  'explore.sunoResponsivePlayer': { name: 'Suno 반응형 플레이어' },
+  'explore.sunoEmbedPlayback': {
+    name: 'Suno 앱 내 재생',
+    usageNote: '뮤직노트 전용 키가 꺼져 있거나 없으면 확인된 관리자의 뮤직노트 재생에도 이 설정을 씁니다. 그때 상위 항목은 익스플로어가 아니라 뮤직노트입니다.',
+  },
+  'explore.sunoResponsivePlayer': {
+    name: 'Suno 반응형 플레이어',
+    usageNote: '뮤직노트에서 연 플레이어에도 적용됩니다. 그때 상위 항목은 익스플로어가 아니라 뮤직노트라서, 익스플로어를 닫아도 뮤직노트 쪽은 닫히지 않습니다.',
+  },
   'musicNote.sunoEmbedPlayback': { name: '뮤직노트 Suno 앱 내 재생' },
-  'explore.sunoHiddenPlayback': { name: 'Suno 축소 상태 재생 유지' },
+  'explore.sunoHiddenPlayback': {
+    name: 'Suno 축소 상태 재생 유지',
+    usageNote: '뮤직노트에서 연 플레이어에도 적용됩니다. 그때 상위 항목은 반응형 플레이어와 뮤직노트이며, 익스플로어 설정은 따르지 않습니다.',
+  },
   'page.support': { name: '고객지원' },
   'page.myPage': { name: '마이페이지' },
   'page.lab': { name: '실험실' },

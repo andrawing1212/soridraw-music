@@ -65,6 +65,9 @@ export function StatusLines({ view, row, labels }: {
           실제로는 {labels[actual.audience]} — {actual.blockedBy} 때문에 차단
         </p>
       ) : null}
+      {view.display[definition.key]?.usageNote ? (
+        <p data-testid={`flag-usage-${definition.key}`}>{view.display[definition.key]?.usageNote}</p>
+      ) : null}
       {draft ? (
         <p data-testid={`flag-draft-${definition.key}`} className="font-bold text-[#ffbb22]">
           편집 중(게시 전): {labels[draft]}

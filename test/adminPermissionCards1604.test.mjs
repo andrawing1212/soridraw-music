@@ -57,9 +57,21 @@ test('마스터 권한 화면에는 권한 기능만, 두 패널은 앱 설정�
 
   const group = read('src/components/MasterOperationsSettingsGroup.tsx');
   assert.match(group, /if \(!isMaster\) return null;/);
-  assert.match(group, /\{opened && \(/);
   for (const panel of ['<Stage416LikeBatchMasterPanel />', '<MasterSplitFramePanel />']) {
     assert.equal(group.split(panel).length - 1, 1);
   }
-  assert.equal(read('src/pages/AdminAppSettingsPage.tsx').split('<MasterOperationsSettingsGroup />').length - 1, 1);
+  const settings = read('src/pages/AdminAppSettingsPage.tsx');
+  assert.equal(settings.split('<MasterOperationsSettingsGroup />').length - 1, 1);
+  assert.match(settings, /\{operationsVisited\.current && <MasterOperationsSettingsGroup \/>\}/);
+});
+
+test('앱 설정 하위 세 경로는 모두 appSettings 권한으로 보호된다', () => {
+  const app = read('src/App.tsx');
+  const layout = read('src/components/AdminPageLayout.tsx');
+  for (const route of ['app-settings', 'updates', 'operations']) {
+    assert.ok(app.includes(`<Route path="/admin/${route}" element={canAccessAdminPage('appSettings') ?`), route);
+    assert.ok(app.includes(`<Route path="/admin/${route}" element={<Navigate to="/" replace />} />`), route);
+    assert.match(layout, new RegExp(`path: '/admin/${route}', label: '[^']+', permission: 'appSettings'`));
+  }
+  assert.doesNotMatch(layout, /label: '업데이트 관리', icon/);
 });

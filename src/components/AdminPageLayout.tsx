@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Crown, Home, Key, LifeBuoy, Rocket, SlidersHorizontal, Users } from 'lucide-react';
+import { Activity, Crown, Home, Key, LifeBuoy, SlidersHorizontal, Users } from 'lucide-react';
 
 import { useLocation, useNavigate } from 'react-router-dom';
 import { auth } from '../firebase';
@@ -15,13 +15,20 @@ type AdminPageLayoutProps = { title: string; description?: string; actions?: Rea
 type AdminLink = { path: string; label: string; permission?: AdminPermissionKey; masterOnly?: boolean };
 type AdminTab = { label: string; icon: React.ElementType; links: AdminLink[] };
 
-// 상단 탭 6개(#1604). 링크마다 기존 라우트 권한을 그대로 쓰고, 볼 수 있는 링크가 없으면 탭도 숨긴다.
+// 상단 탭(#1604). 업데이트 관리와 운영·성능 설정은 앱 설정의 하위 메뉴다. 링크마다 기존 라우트 권한을 그대로 쓰고, 볼 수 있는 링크가 없으면 탭도 숨긴다.
 const ADMIN_TABS: AdminTab[] = [
   { label: '마스터 권한', icon: Crown, links: [{ path: '/admin/master', label: '마스터 권한', masterOnly: true }] },
   { label: '회원 관리', icon: Users, links: [{ path: '/admin/users', label: '회원 관리', permission: 'userManagement' }] },
   ...(SUNO_API_ADMIN_UI_VISIBLE ? [{ label: 'Suno API', icon: Key, links: [{ path: '/admin/suno-api', label: 'Suno API', permission: 'sunoApiManagement' as const }] }] : []),
-  { label: '앱 설정', icon: SlidersHorizontal, links: [{ path: '/admin/app-settings', label: '앱 설정', permission: 'appSettings' }] },
-  { label: '업데이트 관리', icon: Rocket, links: [{ path: '/admin/updates', label: '업데이트 관리', permission: 'appSettings' }] },
+  {
+    label: '앱 설정',
+    icon: SlidersHorizontal,
+    links: [
+      { path: '/admin/app-settings', label: '기본 설정', permission: 'appSettings' },
+      { path: '/admin/updates', label: '업데이트 관리', permission: 'appSettings' },
+      { path: '/admin/operations', label: '운영·성능 설정', permission: 'appSettings' },
+    ],
+  },
   {
     label: '고객지원',
     icon: LifeBuoy,

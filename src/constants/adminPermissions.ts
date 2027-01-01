@@ -20,7 +20,7 @@ const ADMIN_PERMISSION_CARD_LIST: ReadonlyArray<{ key: AdminPermissionKey; label
     description: `회원 정보, 접속 상태와 계정 관리${SUPPORT_INQUIRY_ENABLED ? ' · 고객지원의 1:1 문의에도 적용' : ''}`,
   },
   { key: 'sunoApiManagement', label: 'Suno API', description: 'Suno API 설정과 테스트' },
-  { key: 'appSettings', label: '앱 설정 (공용 권한)', description: '앱 설정 · 업데이트 관리 · 고객지원(FAQ·공지) · Gemini 관리(곡 생성 진단)에 함께 적용' },
+  { key: 'appSettings', label: '앱 설정 (공용 권한)', description: '앱 설정(기본 설정 · 업데이트 관리 · 캐시 진단) · 고객지원(FAQ·공지) · Gemini 관리(곡 생성 진단)에 함께 적용. 좋아요 집계 주기·분할바는 마스터 전용' },
   { key: 'geminiAudit', label: 'Gemini 관리 · 호출 기록', description: '이 기기의 Gemini 호출 감사 기록. 곡 생성 진단은 앱 설정 권한을 따릅니다.' },
 ];
 

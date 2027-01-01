@@ -139,7 +139,7 @@ test('후보 Rules', async (t) => {
       assert.deepEqual([(await serverDoc(env, 'f1')).title, (await serverDoc(env, 'f1')).titleRevision], ['NEW', 5]);
     });
 
-    await t.test('다른 계정은 소유자 문서를 바꿀 수 없고, 관리자 경로도 같은 revision 규칙을 따른다', async () => {
+    await t.test('다른 계정과 관리자는 소유자 문서를 바꿀 수 없다', async () => {
       await seedSong(env, 'a1', { titleRevision: 1 });
       await env.withSecurityRulesDisabled(async (ctx) => {
         await setDoc(doc(ctx.firestore(), 'users', 'admin-uid'), { uid: 'admin-uid', role: 'admin', accountStatus: 'active' });
@@ -148,7 +148,7 @@ test('후보 Rules', async (t) => {
       await assertFails(updateDoc(song(other, 'a1'), { title: 'hijack', titleRevision: 2 }));
       const admin = env.authenticatedContext('admin-uid').firestore();
       await assertFails(updateDoc(song(admin, 'a1'), { title: 'admin-edit' }));
-      await assertSucceeds(updateDoc(song(admin, 'a1'), { title: 'admin-edit', titleRevision: 2 }));
+      await assertFails(updateDoc(song(admin, 'a1'), { title: 'admin-edit', titleRevision: 2 }));
     });
 
     await t.test('공유 읽기 전용 사본(explore_shared_ + sharedReadOnly)은 원작자의 새 제목으로 전체 재저장(setDoc merge)이 계속 가능', async () => {

@@ -1,7 +1,7 @@
 import AdminMemberSearch from '../components/AdminMemberSearch1604';
 import { allDates, emptyMemberFilters, isAgentMember, matchesMember, sortMembers, type MemberSort } from '../lib/adminMemberFilters1604';
 import { createMemberDetailReadSession, replaceSelectedMember, recordedJoinDate, type DetailScope } from '../lib/adminMemberDetailRead1604';
-import { createAdminPresenceRequestGate, getDeviceRecordCounts } from '../lib/adminPresenceRequest1604';
+import { createAdminPresenceRequestGate, getDeviceRecordCounts, createAdminPresenceBatchCursor, createAdminPresenceInitialGate, startAdminPresenceRefresh } from '../lib/adminPresenceRequest1604';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
@@ -87,11 +87,6 @@ const PAYMENT_LABELS: Record<PaymentStatus, string> = {
 };
 
 const ADMIN_PAGE_SIZE = 30;
-// Stable set identity: selecting a member already covered by this bounded read
-// must not restart the presence effect or issue an extra server request.
-const selectAdminPresenceTargets = (uids: string[], selectedUid?: string) =>
-  Array.from(new Set([...(selectedUid ? [selectedUid] : []), ...uids])).slice(0, 50).sort();
-
 const replaceQueriedPresence = <T,>(previous: Record<string, T>, queried: string[], next: Record<string, T>) => {
   const result = { ...previous };
   for (const uid of queried) delete result[uid];
@@ -667,13 +662,15 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   if (presenceScope.current.uid !== auth.currentUser?.uid || presenceScope.current.isAdmin !== isAdmin) {
     presenceScope.current = { uid: auth.currentUser?.uid, isAdmin, epoch: presenceScope.current.epoch + 1 };
   }
-  const presenceLatestTarget = useRef('');
+  const presenceBatchCursor = useRef(createAdminPresenceBatchCursor());
+  const presenceInitialGate = useRef(createAdminPresenceInitialGate());
   useEffect(() => () => {
     presenceScope.current.epoch += 1;
     presenceGate.current.clearPending();
   }, []);
   useEffect(() => {
     presenceGate.current.clearPending();
+    presenceBatchCursor.current.reset();
     setLivePresence({});
     setHasPresenceSynced(false);
     setIsPresenceSyncing(false);
@@ -979,21 +976,19 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       if (valid()) listAuthScanInFlight.current = false;
     }
   };
-  const presenceTargetUids = useMemo(() => selectAdminPresenceTargets(
-    (!filters.presence.length && !filters.device.length ? visibleUsers : countableUsers.slice(effectivePage * pageSize, effectivePage * pageSize + 50)).map((user) => user.uid),
-    selectedUser?.uid,
-  ), [filters.presence, filters.device, selectedUser?.uid, countableUsers, visibleUsers, effectivePage, pageSize]);
-  const presenceTargetKey = presenceTargetUids.join('|');
-  presenceLatestTarget.current = presenceTargetKey;
-
-  const fetchPresence = useCallback(async () => {
-    const targetUids = presenceTargetKey ? presenceTargetKey.split('|') : [];
+  // Read only from the already loaded source rows when an explicit refresh
+  // or independent timer fires. Search controls never affect this callback.
+  const fetchPresence = useCallback(async (explicitUid?: string) => {
     const callerUid = auth.currentUser?.uid;
-    if (!isAdmin || !callerUid || targetUids.length === 0 || presenceLatestTarget.current !== presenceTargetKey) return;
+    if (!isAdmin || !callerUid || latestListMeta.current.callerUid !== callerUid) return;
     const epoch = presenceScope.current.epoch;
-    const scopeValid = () => presenceScope.current.epoch === epoch && presenceScope.current.isAdmin && presenceScope.current.uid === callerUid && auth.currentUser?.uid === callerUid;
-    await presenceGate.current.request(JSON.stringify([callerUid, epoch, presenceTargetKey]), async () => {
-    if (!scopeValid() || presenceLatestTarget.current !== presenceTargetKey) return;
+    const scopeValid = () => presenceScope.current.epoch === epoch && presenceScope.current.isAdmin && presenceScope.current.uid === callerUid && auth.currentUser?.uid === callerUid && latestListMeta.current.callerUid === callerUid;
+    // Same scope shares one in-flight request. No queued repeated polls.
+    await presenceGate.current.request(JSON.stringify([callerUid, epoch]), async () => {
+    if (!scopeValid()) return;
+    const targetUids = presenceBatchCursor.current.next(latestUsers.current.map(user => user.uid), explicitUid);
+    if (!targetUids.length) return;
+    if (explicitUid === undefined) presenceInitialGate.current.take(epoch, true, true);
     setIsPresenceSyncing(true);
     try {
       const callable = httpsCallable(functions, 'getAdminPresence');
@@ -1059,31 +1054,28 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       if (scopeValid()) setIsPresenceSyncing(false);
     }
     });
-  }, [isAdmin, presenceTargetKey, auth.currentUser?.uid]);
+  }, [isAdmin, auth.currentUser?.uid]);
+
+  // Initial population only, never on a subsequent page load or filter change.
+  useEffect(() => {
+    const callerUid = auth.currentUser?.uid;
+    if (!isAdmin || !callerUid || latestListMeta.current.callerUid !== callerUid) return;
+    if (document.visibilityState !== 'visible') return;
+    if (presenceInitialGate.current.take(presenceScope.current.epoch, presenceRefreshIntervalMs > 0, !isLoading && users.length > 0)) {
+      void fetchPresence();
+    }
+  }, [fetchPresence, isAdmin, presenceRefreshIntervalMs, isLoading, users.length]);
 
   useEffect(() => {
-    if (!isAdmin || !presenceTargetKey) return;
-    void fetchPresence();
-    const intervalId = presenceRefreshIntervalMs > 0
-      ? window.setInterval(() => {
-        if (document.visibilityState === 'visible') void fetchPresence();
-      }, presenceRefreshIntervalMs)
-      : null;
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') void fetchPresence();
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      if (intervalId !== null) window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [fetchPresence, isAdmin, presenceRefreshIntervalMs, presenceTargetKey]);
+    if (!isAdmin || !auth.currentUser?.uid) return;
+    return startAdminPresenceRefresh(presenceRefreshIntervalMs, () => document.visibilityState === 'visible', () => void fetchPresence(), window);
+  }, [fetchPresence, isAdmin, presenceRefreshIntervalMs]);
 
   const presenceDisplayMode: PresenceDisplayMode = presenceSyncError
     ? 'error'
-    : hasPresenceSynced
-      ? 'ready'
-      : 'checking';
+    : isPresenceSyncing
+      ? 'checking'
+      : 'ready';
 
   const presenceRefreshLabel = presenceRefreshIntervalMs === 0
     ? '자동 확인 꺼짐'
@@ -1581,8 +1573,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
               가입 방식: 확인 시점 Auth 및 회원 기록
             </span>
             <span className={cn('inline-flex items-center gap-2', presenceSyncError ? 'text-amber-300' : hasPresenceSynced ? 'text-sky-300' : 'text-zinc-300')}>
-              {isPresenceSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : presenceSyncError ? <AlertCircle className="w-3.5 h-3.5" /> : hasPresenceSynced ? <Activity className="w-3.5 h-3.5" /> : <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {isPresenceSyncing ? '접속 상태 확인 중' : presenceSyncError || (hasPresenceSynced ? `접속 상태 서버 연결됨 · ${presenceRefreshLabel}` : '접속 상태 첫 확인 중')}
+              {isPresenceSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : presenceSyncError ? <AlertCircle className="w-3.5 h-3.5" /> : <Activity className="w-3.5 h-3.5" />}
+              {isPresenceSyncing ? '접속 상태 확인 중' : presenceSyncError || (hasPresenceSynced ? `접속 상태 최근 확인값 · ${presenceRefreshLabel}` : presenceRefreshIntervalMs === 0 ? '접속 상태 미확인 · 자동 확인 꺼짐' : '접속 상태 확인 대기')}
             </span>
             {localPresenceDiagnostic && (
               <span className={cn('inline-flex items-center gap-2', localPresenceDiagnostic.status === 'connected' ? 'text-emerald-300' : localPresenceDiagnostic.status === 'error' ? 'text-amber-300' : 'text-zinc-300')}>
@@ -1774,7 +1766,10 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                       <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Monitor className="w-4 h-4 text-brand-orange" />기기별 접속 현황</h3>
                       <p className="mt-1.5 text-[10px] font-bold leading-relaxed text-zinc-600">확인된 브라우저 단위 기록입니다. 같은 컴퓨터의 Chrome과 Edge는 별도로 표시하며, 모든 과거 기기 이력을 보장하지 않습니다.</p>
                     </div>
-                    {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="rounded-full border border-sky-400/20 bg-sky-400/10 px-3 py-1 text-[10px] font-black text-sky-300">기록 {livePresence[selectedUser.uid].deviceCount}개</span>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {Boolean(livePresence[selectedUser.uid]?.deviceCount) && <span className="rounded-full border border-sky-400/20 bg-sky-400/10 px-3 py-1 text-[10px] font-black text-sky-300">기록 {livePresence[selectedUser.uid].deviceCount}개</span>}
+                      <button type="button" onClick={()=>void fetchPresence(selectedUser.uid)} disabled={isPresenceSyncing} className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-zinc-200 disabled:opacity-50">접속 확인</button>
+                    </div>
                   </div>
                   <div className="mt-4">
                     <DevicePresenceList user={selectedUser} livePresence={livePresence[selectedUser.uid]} now={presenceClock} backendSchemaReady={devicePresenceBackendSchemaReady} />

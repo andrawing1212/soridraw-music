@@ -1,3 +1,4 @@
+import { planMemberAuthSync } from './adminMemberRecordSync1604';
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
@@ -703,6 +704,50 @@ export const getAdminMemberAuthSnapshot = onCall(
     }
   }
 );
+
+// #1604: explicit one-target synchronization only; never list Auth users.
+export const syncAdminMemberAuthRecord = onCall({ region: "us-central1" }, async (request) => {
+  const targetUid = request.data?.targetUid;
+  if (!isValidMemberAuthTarget(targetUid) || targetUid.includes("/")) throw new HttpsError("invalid-argument", "대상 UID가 올바르지 않습니다.");
+  const caller = await requireAdminCaller(request, "userManagement");
+  const status = caller.requesterData.accountStatus;
+  if ((status && status !== "active") || caller.requesterData.authDeleted || caller.requesterData.authDisabled === true) throw new HttpsError("permission-denied", "활성 관리자 계정이 필요합니다.");
+  const startedAt = Date.now();
+  const snapshot = await readAdminMemberAuthSnapshot(request, targetUid, {
+    authorize: async () => undefined,
+    readAuthUser: uid => admin.auth().getUser(uid),
+    now: () => startedAt,
+  });
+  if (!snapshot.exists) return { ...snapshot, persisted: false };
+  const ref = caller.db.collection("users").doc(targetUid);
+  await caller.db.runTransaction(async tx => {
+    const target = await tx.get(ref);
+    const decision = planMemberAuthSync(target.data(), snapshot, startedAt);
+    if (decision.kind === "missing") throw new HttpsError("failed-precondition", "활성 회원 문서가 필요합니다.");
+    if (decision.kind === "stale") throw new HttpsError("aborted", "더 최신 인증 기록이 있습니다. 다시 확인해주세요.");
+    if (decision.kind === "update") tx.update(ref, decision.fields);
+  });
+  return { ...snapshot, persisted: true };
+});
+
+// Display classification only. Never change Auth, role, billing or access.
+export const setAdminMemberAgentClassification = onCall({ region: "us-central1" }, async request => {
+  const targetUid = request.data?.targetUid;
+  const agent = request.data?.agent;
+  if (!isValidMemberAuthTarget(targetUid) || targetUid.includes("/") || typeof agent !== "boolean") throw new HttpsError("invalid-argument", "분류 값이 올바르지 않습니다.");
+  const caller = await requireMasterCaller(request);
+  const status = caller.requesterData.accountStatus;
+  if ((status && status !== "active") || caller.requesterData.authDeleted || caller.requesterData.authDisabled === true || targetUid === caller.requesterUid) throw new HttpsError("permission-denied", "활성 마스터 계정이 필요합니다.");
+  const ref = caller.db.collection("users").doc(targetUid);
+  await caller.db.runTransaction(async tx => {
+    const target = await tx.get(ref);
+    const data = target.data();
+    if (!data || getStaffRole(data) || data.authDeleted || data.authDeletedAt || data.authDeletedAtMs) throw new HttpsError("failed-precondition", "일반 활성 회원만 분류할 수 있습니다.");
+    if ((data.adminAgentAccount === true) === agent) return;
+    tx.update(ref, { adminAgentAccount: agent, adminAgentClassifiedAt: admin.firestore.FieldValue.serverTimestamp(), adminAgentClassifiedBy: caller.requesterUid });
+  });
+  return { ok: true, agent };
+});
 
 export const getAdminPresence = onCall(
   { region: "us-central1" },

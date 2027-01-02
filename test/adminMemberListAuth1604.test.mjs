@@ -55,7 +55,9 @@ test('UI reuses scoped detail result, does not persist overlay, and manual scan 
   assert.match(src, /setAuthLookup\(\{ callerUid, snapshot \}\);\s+rememberListAuth\(callerUid, epoch, targetUid, toListAuthRecord\(snapshot\)\)/);
   assert.match(src, /const sourceUser = latestUsers.current.find/);
   assert.match(src, /onClick=\{\(\) => void confirmMissingListAuth\(\)\}/);
-  assert.match(src, /listAuthScan !== 'idle'/);
+  assert.match(src, /listAuthScanInFlight.current/);
+  assert.match(src, /syncAdminMemberAuthRecord/);
+  assert.match(src, /persisted !== true/);
   assert.match(src, /접속 자동 갱신/);
   assert.match(src, /isVerified \? 'text-violet-300' : 'text-violet-400'/);
   assert.match(src, /isEmailVerified \? 'text-violet-300' : 'text-violet-400'/);
@@ -75,7 +77,7 @@ test('partial result returned as a single map, failure stops further reads', asy
 });
 test('manual scan publishes one result map and guards detail reads/mutations', () => {
   const src = readFileSync(new URL('../src/pages/AdminUserManagementPage.tsx', import.meta.url), 'utf8');
-  const scan = src.slice(src.indexOf('const confirmMissingListAuth'), src.indexOf('const presenceTargetUids'));
+  const scan = src.slice(src.indexOf('const confirmMissingListAuth'), src.indexOf('const fetchPresence'));
   assert.match(scan, /detailMutationInFlight\.current \|\| isSaving \|\| activeAdminAction \|\| pendingDetailAuth\.current\.size > 0/);
   assert.equal((scan.match(/rememberListAuthRecords\(/g) || []).length, 1);
   assert.match(scan, /if \(valid\(\)\) \{[\s\S]*rememberListAuthRecords\(callerUid, epoch, result.records\)/);

@@ -16,18 +16,19 @@ const slice = (src, from, to) => {
   return src.slice(a, b);
 };
 const code = [
-  slice(page, 'const selectAdminPresenceTargets =', '\nconst PRESENCE_CLOCK_TICK_MS'),
+  // 접속 조회 대상 선택은 adminMemberPresenceCost1604 가 검증한다.
+  slice(page, 'const replaceQueriedPresence =', '\nconst PRESENCE_CLOCK_TICK_MS'),
   slice(app, 'export function getTimestampMs(', '\nconst formatGeneratedDateTimeLabel').replace('export function', 'function'),
   slice(page, 'const getRecentActivityAt =', '\nconst formatTimestamp'),
   slice(page, 'const toRecordedCount =', '\nconst StaffBadge ='),
-  'globalThis.api = { parseUserDocument, getRecentActivityAt, selectAdminPresenceTargets, replaceQueriedPresence };',
+  'globalThis.api = { parseUserDocument, getRecentActivityAt, replaceQueriedPresence };',
 ].join('\n');
 const context = vm.createContext({ normalizeStaffRole: () => null, normalizeAdminPermissions: () => ({}) });
 const javascript = nodeModule.stripTypeScriptTypes
   ? nodeModule.stripTypeScriptTypes(code)
   : (await import('typescript')).default.transpile(code, { target: 7 });
 vm.runInContext(javascript, context);
-const { parseUserDocument, getRecentActivityAt, selectAdminPresenceTargets, replaceQueriedPresence } = context.api;
+const { parseUserDocument, getRecentActivityAt, replaceQueriedPresence } = context.api;
 
 test('missing date/disabled/Auth login do not fabricate a value from app login', () => {
   const result = parseUserDocument('synthetic', { lastLoginAt: 1000 }, 2000);
@@ -51,17 +52,6 @@ test('manual correction or forced logout timestamp is not member activity', () =
 test('legacy cache preserves recorded join date and does not assert fabricated Auth data', () => {
   assert.match(page, /cached\.users\.map\(\(user\) => user\.adminRecordReadAt \? user : \{[\s\S]*?authDisabled: undefined,[\s\S]*?authLastSignInAt: undefined/);
   assert.equal((page.match(/metadata\.fromCache && !.*?metadata\.hasPendingWrites/g) || []).length, 2);
-});
-test('presence selection stays bounded, opening a detail prioritizes its UID and separates offline', () => {
-  const visible = Array.from({ length: 50 }, (_, i) => 'member' + i);
-  const before = selectAdminPresenceTargets(visible).join('|');
-  assert.equal(selectAdminPresenceTargets(visible, visible[15]).join('|'), before);
-  const selected = selectAdminPresenceTargets(visible, 'another-member');
-  assert.equal(selected.length, 50);
-  assert.ok(selected.includes('another-member'));
-  assert.match(page, /selectAdminPresenceTargets\(/);
-  assert.match(page, /presenceFilter === 'offline' && presence === 'offline'/);
-  assert.match(page, /presenceFilter === 'unknown' && presence === 'unknown'/);
 });
 test('no paginated last-admin heuristic; existing master guards remain on client and callable', () => {
   assert.doesNotMatch(page, /const adminCount = usersWithAuth/);

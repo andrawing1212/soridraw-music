@@ -628,6 +628,8 @@ export interface AppUserInfo {
   createdAt: number;
   // Local admin-list provenance only; never written to the member document.
   adminRecordReadAt?: number;
+  // Overlaid from the server agent registry in the admin list; not a member document field.
+  adminAgentAccount?: boolean;
   lastLoginAt?: number;
   lastLogoutAt?: number;
   isOnline?: boolean;

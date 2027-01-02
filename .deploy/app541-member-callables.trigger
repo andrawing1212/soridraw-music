@@ -1,3 +1,3 @@
-mode=none
+mode=preflight
 source_sha=9ae35e1985377827e498c40171b2a01036852280
 confirm=

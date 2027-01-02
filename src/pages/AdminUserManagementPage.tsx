@@ -1573,7 +1573,6 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       </section>
 
       <section className="rounded-[26px] border border-white/10 bg-white/[0.028] p-3 md:p-4 shadow-[0_16px_50px_rgba(0,0,0,0.18)]">
-        <AdminMemberSearch filters={filters} onFilters={setFilters} search={searchTerm} onSearch={setSearchTerm} range={dateRange} onRange={setDateRange} sort={displaySort} onSort={setDisplaySort} pageSize={pageSize} onPageSize={setPageSize} />
         <div className="mt-3 grid gap-2 rounded-2xl border border-white/[0.08] bg-black/20 px-3 py-3 text-xs font-bold text-[var(--text-secondary)] md:grid-cols-[auto_1fr_auto] md:items-center">
           <span>불러온 {countableUsers.length}명 중 검색 결과 {filteredUsers.length}명</span>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -1621,6 +1620,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           {listAuthScan === 'done' && <span role="status">가입 방식 확인 완료 · 확인된 기록 저장</span>}
           {listAuthScan === 'error' && <span role="status">일부 가입 방식 확인 실패 · 개별 상세에서 확인할 수 있습니다.</span>}
           {(listAuthScan !== 'idle' || missingAuthTargets.length > 0) && <span>미확인 회원만 확인 및 저장 · 자동 반복 조회 없음</span>}
+        </div>
+        <div className="mt-3">
+          <AdminMemberSearch filters={filters} onFilters={setFilters} search={searchTerm} onSearch={setSearchTerm} range={dateRange} onRange={setDateRange} sort={displaySort} onSort={setDisplaySort} pageSize={pageSize} onPageSize={setPageSize} />
         </div>
       </section>
 

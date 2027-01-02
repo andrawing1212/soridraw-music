@@ -1,4 +1,4 @@
-import { planMemberAuthSync } from './adminMemberRecordSync1604';
+import { agentUidsOf, MEMBER_AGENT_REGISTRY_PATH, planAgentClassification, syncMemberAuthRecord } from './adminMemberRecordSync1604';
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
@@ -712,26 +712,28 @@ export const syncAdminMemberAuthRecord = onCall({ region: "us-central1" }, async
   const caller = await requireAdminCaller(request, "userManagement");
   const status = caller.requesterData.accountStatus;
   if ((status && status !== "active") || caller.requesterData.authDeleted || caller.requesterData.authDisabled === true) throw new HttpsError("permission-denied", "활성 관리자 계정이 필요합니다.");
-  const startedAt = Date.now();
-  const snapshot = await readAdminMemberAuthSnapshot(request, targetUid, {
+  const ref = caller.db.collection("users").doc(targetUid);
+  const result = await syncMemberAuthRecord(caller.db, ref, readAt => readAdminMemberAuthSnapshot(request, targetUid, {
     authorize: async () => undefined,
     readAuthUser: uid => admin.auth().getUser(uid),
-    now: () => startedAt,
-  });
-  if (!snapshot.exists) return { ...snapshot, persisted: false };
-  const ref = caller.db.collection("users").doc(targetUid);
-  await caller.db.runTransaction(async tx => {
-    const target = await tx.get(ref);
-    const decision = planMemberAuthSync(target.data(), snapshot, startedAt);
-    if (decision.kind === "missing") throw new HttpsError("failed-precondition", "활성 회원 문서가 필요합니다.");
-    if (decision.kind === "stale") throw new HttpsError("aborted", "더 최신 인증 기록이 있습니다. 다시 확인해주세요.");
-    if (decision.kind === "update") tx.update(ref, decision.fields);
-  });
-  return { ...snapshot, persisted: true };
+    now: () => readAt,
+  }), Date.now);
+  if (result.kind === "auth-missing") return { ...result.snapshot, persisted: false };
+  if (result.kind === "missing") throw new HttpsError("failed-precondition", "활성 회원 문서가 필요합니다.");
+  if (result.kind === "stale") throw new HttpsError("aborted", "더 최신 인증 기록이 있습니다. 다시 확인해주세요.");
+  return { ...result.snapshot, persisted: true };
 });
 
 // Display classification only. Never change Auth, role, billing or access.
 export const setAdminMemberAgentClassification = onCall({ region: "us-central1" }, async request => {
+  // The same callable serves the list, so no third function is needed.
+  if (request.data?.action === "list") {
+    const viewer = await requireAdminCaller(request, "userManagement");
+    const viewerStatus = viewer.requesterData.accountStatus;
+    if ((viewerStatus && viewerStatus !== "active") || viewer.requesterData.authDeleted || viewer.requesterData.authDisabled === true) throw new HttpsError("permission-denied", "활성 관리자 계정이 필요합니다.");
+    const registry = await viewer.db.doc(MEMBER_AGENT_REGISTRY_PATH).get();
+    return { ok: true, agentUids: agentUidsOf(registry.data()) };
+  }
   const targetUid = request.data?.targetUid;
   const agent = request.data?.agent;
   if (!isValidMemberAuthTarget(targetUid) || targetUid.includes("/") || typeof agent !== "boolean") throw new HttpsError("invalid-argument", "분류 값이 올바르지 않습니다.");
@@ -743,8 +745,11 @@ export const setAdminMemberAgentClassification = onCall({ region: "us-central1" 
     const target = await tx.get(ref);
     const data = target.data();
     if (!data || getStaffRole(data) || data.authDeleted || data.authDeletedAt || data.authDeletedAtMs) throw new HttpsError("failed-precondition", "일반 활성 회원만 분류할 수 있습니다.");
-    if ((data.adminAgentAccount === true) === agent) return;
-    tx.update(ref, { adminAgentAccount: agent, adminAgentClassifiedAt: admin.firestore.FieldValue.serverTimestamp(), adminAgentClassifiedBy: caller.requesterUid });
+    const registryRef = caller.db.doc(MEMBER_AGENT_REGISTRY_PATH);
+    const registry = await tx.get(registryRef);
+    const plan = planAgentClassification(registry.data(), targetUid, agent, caller.requesterUid, Date.now());
+    if (plan.kind === "full") throw new HttpsError("resource-exhausted", "에이전트 계정 지정 한도를 넘었습니다.");
+    if (plan.kind === "update") tx.set(registryRef, { accounts: plan.accounts });
   });
   return { ok: true, agent };
 });

@@ -15,7 +15,8 @@ test('callable checks authorization before single-target read; classification ma
  const src=readFileSync(new URL('../functions/src/index.ts',import.meta.url),'utf8');
  const sync=src.slice(src.indexOf('export const syncAdminMemberAuthRecord'),src.indexOf('export const setAdminMemberAgentClassification'));
  assert.ok(sync.indexOf('requireAdminCaller')<sync.indexOf('readAdminMemberAuthSnapshot'));
- assert.match(sync,/runTransaction/);assert.match(sync,/planMemberAuthSync/);assert.doesNotMatch(sync,/listUsers|updateUser\(/);
+ // 읽기·쓰기 순서는 syncMemberAuthRecord 가 transaction 안에서 담당한다(adminMemberSyncRace1604 에서 검증).
+ assert.match(sync,/syncMemberAuthRecord\(caller\.db/);assert.doesNotMatch(sync,/listUsers|updateUser\(/);
  const classify=src.slice(src.indexOf('export const setAdminMemberAgentClassification'),src.indexOf('export const getAdminPresence'));
  assert.match(classify,/requireMasterCaller/);assert.match(classify,/getStaffRole\(data\)/);assert.match(classify,/targetUid === caller.requesterUid/);
  assert.doesNotMatch(classify,/listUsers|updateUser\(/);

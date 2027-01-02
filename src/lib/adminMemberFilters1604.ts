@@ -36,6 +36,11 @@ export const memberProviderKeys=(u:AppUserInfo):string[]=>{
   const keys=(u.providerIds||[]).flatMap(p=>p==='password'?['email']:p==='google.com'?['google']:p==='apple.com'?['apple']:[]);
   return keys.length?keys:['unknown'];
 };
+/** Server registry response; anything else is "not confirmed", never "no agents". */
+export function parseAgentUids(value:unknown):string[]|null {
+  const row=value as {ok?:unknown;agentUids?:unknown}|null;
+  return row?.ok===true&&Array.isArray(row.agentUids)&&row.agentUids.every(x=>typeof x==='string')?row.agentUids as string[]:null;
+}
 export function billingKey(u:AppUserInfo):string {
   if(u.paymentStatus!=='active')return u.paymentStatus;
   // Only explicit, recorded billing cycles; never infer an entitlement from a free-form name.

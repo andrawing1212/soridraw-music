@@ -1,5 +1,5 @@
 import AdminMemberSearch from '../components/AdminMemberSearch1604';
-import { allDates, emptyMemberFilters, isAgentMember, matchesMember, sortMembers, type MemberSort } from '../lib/adminMemberFilters1604';
+import { allDates, emptyMemberFilters, isAgentMember, matchesMember, parseAgentUids, sortMembers, type MemberSort } from '../lib/adminMemberFilters1604';
 import { createMemberDetailReadSession, replaceSelectedMember, recordedJoinDate, type DetailScope } from '../lib/adminMemberDetailRead1604';
 import { createAdminPresenceRequestGate, getDeviceRecordCounts, createAdminPresenceBatchCursor, createAdminPresenceInitialGate, startAdminPresenceRefresh } from '../lib/adminPresenceRequest1604';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -374,7 +374,6 @@ const parseUserDocument = (uid: string, data: Record<string, any>, confirmedRead
     : null,
   adminPresenceStateAt: data.adminPresenceStateAt ? getTimestampMs(data.adminPresenceStateAt) : undefined,
   adminPresenceStateBy: data.adminPresenceStateBy || null,
-  adminAgentAccount: data.adminAgentAccount === true,
   providerIds: Array.isArray(data.providerIds) ? data.providerIds : [],
   emailVerified: typeof data.emailVerified === 'boolean' ? data.emailVerified : undefined,
   authDisabled: typeof data.authDisabled === 'boolean' ? data.authDisabled : undefined,
@@ -879,7 +878,32 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const activeListAuth = isAdmin && listAuthCache?.callerUid === auth.currentUser?.uid
     && listAuthCache?.epoch === presenceScope.current.epoch ? listAuthCache : null;
   const currentAuthUser = auth.currentUser;
-  const usersWithAuth = useMemo(() => users.map(user => {
+
+  // Agent classification comes only from the server registry, never from users/{uid}.
+  // One read per admin session and on manual refresh; filters never trigger it.
+  const [agentRegistry, setAgentRegistry] = useState<{ callerUid: string; uids: ReadonlySet<string> | null } | null>(null);
+  const agentRegistrySeq = useRef(0);
+  const loadAgentAccounts = useCallback(async () => {
+    const callerUid = auth.currentUser?.uid;
+    if (!isAdmin || !callerUid) return;
+    const sequence = ++agentRegistrySeq.current;
+    const valid = () => sequence === agentRegistrySeq.current && auth.currentUser?.uid === callerUid;
+    let uids: ReadonlySet<string> | null = null;
+    try {
+      const response = await httpsCallable(functions, 'setAdminMemberAgentClassification')({ action: 'list' });
+      const parsed = parseAgentUids(response.data);
+      if (parsed) uids = new Set(parsed);
+    } catch (error) {
+      console.warn('Agent classification list unavailable', error);
+    }
+    if (!valid()) return;
+    // A failed refresh keeps the last confirmed list for the same administrator.
+    setAgentRegistry(previous => uids || previous?.callerUid !== callerUid ? { callerUid, uids } : previous);
+  }, [isAdmin, auth.currentUser?.uid]);
+  useEffect(() => { void loadAgentAccounts(); }, [loadAgentAccounts]);
+  const agentUids = isAdmin && agentRegistry?.callerUid === auth.currentUser?.uid ? agentRegistry.uids : null;
+
+  const listAuthUsers = useMemo(() => users.map(user => {
     const established = activeListAuth?.records.get(user.uid);
     if (established) return applyListAuthRecord(user, established);
     // The already authenticated administrator's own provider metadata is available locally.
@@ -890,6 +914,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     }
     return user;
   }), [users, activeListAuth, currentAuthUser, isAdmin]);
+  const usersWithAuth = useMemo(() => listAuthUsers.map(user =>
+    agentUids?.has(user.uid) ? { ...user, adminAgentAccount: true } : user.adminAgentAccount ? { ...user, adminAgentAccount: false } : user
+  ), [listAuthUsers, agentUids]);
 
   const rememberListAuthRecords = (callerUid: string, epoch: number, incoming: ReadonlyMap<string, ListAuthRecord>) => {
     if (!incoming.size || !presenceScope.current.isAdmin || presenceScope.current.epoch !== epoch || auth.currentUser?.uid !== callerUid) return;
@@ -1327,11 +1354,14 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       const callable = httpsCallable(functions, functionName);
       await callable(payload);
       if (action === 'classifyAgent' && presenceScope.current.epoch === mutationEpoch && auth.currentUser?.uid === mutationCallerUid) {
-        const next = latestUsers.current.map(row => row.uid === selectedUser.uid ? {...row, adminAgentAccount: payload.agent === true} : row);
-        latestUsers.current = next;
-        setUsers(next);
-        const meta = latestListMeta.current;
-        persistUserList(next, meta.hasMoreUsers, meta.lastUserUid);
+        // Apply the confirmed change locally and discard any list response still in flight.
+        agentRegistrySeq.current += 1;
+        setAgentRegistry(previous => {
+          if (previous?.callerUid !== mutationCallerUid || !previous.uids) return previous;
+          const uids = new Set(previous.uids);
+          if (payload.agent === true) uids.add(selectedUser.uid); else uids.delete(selectedUser.uid);
+          return { callerUid: previous.callerUid, uids };
+        });
       }
       clearAuthLookup();
       // Auth-mutating actions invalidate the in-memory display hint, not the underlying member record.
@@ -1363,8 +1393,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   };
 
   const requestAgentClassification = () => {
-    if (!currentAdminIsMaster || !detailRecordReady.current || !selectedUser || normalizeStaffRole(selectedUser) || selectedUser.uid === auth.currentUser?.uid || selectedUser.authDeleted || selectedUser.authDeletedAt) return;
-    const agent = !isAgentMember(selectedUser);
+    if (!agentUids || !currentAdminIsMaster || !detailRecordReady.current || !selectedUser || normalizeStaffRole(selectedUser) || selectedUser.uid === auth.currentUser?.uid || selectedUser.authDeleted || selectedUser.authDeletedAt) return;
+    const agent = !agentUids.has(selectedUser.uid);
     setConfirmModal({ isOpen:true, title:agent?'에이전트 계정 지정':'에이전트 지정 해제', message:agent?'실제 개발용 테스트 계정임을 확인했습니다. 일반 회원 목록과 집계에서 제외합니다. 계정과 권한은 변경하지 않습니다.':'일반 회원 목록에 다시 표시합니다.', confirmLabel:'확인', tone:'brand', onConfirm:()=>runAdminCallable('classifyAgent','setAdminMemberAgentClassification',{targetUid:selectedUser.uid,agent},'계정 분류를 저장했습니다.') });
   };
   const requestPresenceOverride = (state: 'offline' | 'loggedOut' | null) => {
@@ -1543,7 +1573,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
             누락 복구
           </button>
           <button
-            onClick={() => { void fetchUsers(true); void fetchPresence(); }}
+            onClick={() => { void fetchUsers(true); void fetchPresence(); void loadAgentAccounts(); }}
             disabled={isLoading || isLoadingMore || isPresenceSyncing || listAuthScan === 'running' || Boolean(activeAdminAction)}
             className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.045] px-4 py-2.5 text-xs font-black text-[var(--text-primary)] hover:bg-white/[0.08] disabled:opacity-50"
           >
@@ -1608,6 +1638,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
               미확인 가입 방식 확인 ({missingAuthTargets.length}명)
             </button>
           )}
+          {agentRegistry && !agentRegistry.uids && <span role="status">에이전트 분류를 불러오지 못했습니다 · 새로고침으로 다시 시도</span>}
           {listAuthScan === 'running' && <span role="status">미확인 가입 방식 확인 중…</span>}
           {listAuthScan === 'done' && <span role="status">가입 방식 확인 완료 · 확인된 기록 저장</span>}
           {listAuthScan === 'error' && <span role="status">일부 가입 방식 확인 실패 · 개별 상세에서 확인할 수 있습니다.</span>}
@@ -1778,7 +1809,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
                 <section className={cn('rounded-3xl bg-white/[0.03] p-5', (selectedUser.authDeleted || selectedUser.authDeletedAt) && 'opacity-60 pointer-events-none')}>
                   <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Save className="w-4 h-4 text-zinc-500" />회원 설정</h3>
-                  {currentAdminIsMaster && !selectedIsProtected && <button type="button" disabled={detailRecordStatus !== 'ready' || isSaving || Boolean(activeAdminAction)} onClick={requestAgentClassification} className="mt-3 rounded-xl border border-white/10 px-3 py-2 text-xs text-amber-300 disabled:opacity-35">{isAgentMember(selectedUser) ? '에이전트 지정 해제' : '에이전트 계정 지정'}</button>}
+                  {currentAdminIsMaster && !selectedIsProtected && <button type="button" disabled={!agentUids || detailRecordStatus !== 'ready' || isSaving || Boolean(activeAdminAction)} onClick={requestAgentClassification} className="mt-3 rounded-xl border border-white/10 px-3 py-2 text-xs text-amber-300 disabled:opacity-35">{agentUids?.has(selectedUser.uid) ? '에이전트 지정 해제' : '에이전트 계정 지정'}</button>}
                   <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="mb-2 block text-[10px] font-black text-zinc-500">회원 등급</label>

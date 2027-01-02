@@ -32,7 +32,7 @@ test('missing user versus failed lookup and invalid timestamp are distinct', asy
   assert.equal(actual.createdAt,null); assert.equal(actual.lastSignInAt,null);
 });
 test('export reuses existing scoped admin check and never writes or lists', () => {
-  const segment = source.slice(source.indexOf('export const getAdminMemberAuthSnapshot ='),source.indexOf('export const getAdminPresence ='));
+  const segment = source.slice(source.indexOf('export const getAdminMemberAuthSnapshot ='),source.indexOf('// #1604: explicit one-target synchronization'));
   assert.match(segment,/requireAdminCaller\(req, "userManagement"\)/);
   assert.match(segment,/status !== "active"/);
   assert.match(segment,/admin\.auth\(\)\.getUser\(uid\)/);

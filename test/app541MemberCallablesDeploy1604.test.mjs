@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const at = path => new URL('../' + path, import.meta.url);
 const candidate = readFileSync(at('.deploy/candidates/app541-member-callables.workflow.yml'), 'utf8').replace(/\r\n/g, '\n');
 
-test('candidate cannot run: outside workflows, no trigger, source not pinned', () => {
-  assert.equal(readdirSync(at('.github/workflows')).some(name => name.includes('app541')), false);
-  assert.equal(existsSync(at('.deploy/app541-member-callables.trigger')), false);
+test('candidate stays unpinned; the activated trigger is mode=none', () => {
+  assert.equal(readdirSync(at('.github/workflows')).includes('app541-member-callables.yml'), true);
+  assert.match(readFileSync(at('.deploy/app541-member-callables.trigger'), 'utf8').replace(/\r\n/g, '\n'), /^mode=none\nsource_sha=[0-9a-f]{40}\nconfirm=\n$/);
   assert.match(candidate, /SOURCE_SHA: REPLACE_WITH_MERGED_MAIN_SHA\n/);
   assert.match(candidate, /\[\[ "\$SOURCE_SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]/);
 });

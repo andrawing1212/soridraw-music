@@ -1,3 +1,5 @@
+import AdminMemberSearch from '../components/AdminMemberSearch1604';
+import { allDates, emptyMemberFilters, isAgentMember, matchesMember, sortMembers, type MemberSort } from '../lib/adminMemberFilters1604';
 import { createMemberDetailReadSession, replaceSelectedMember, recordedJoinDate, type DetailScope } from '../lib/adminMemberDetailRead1604';
 import { createAdminPresenceRequestGate, getDeviceRecordCounts } from '../lib/adminPresenceRequest1604';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -84,7 +86,7 @@ const PAYMENT_LABELS: Record<PaymentStatus, string> = {
   trial: '체험판',
 };
 
-const ADMIN_PAGE_SIZE = 20;
+const ADMIN_PAGE_SIZE = 30;
 // Stable set identity: selecting a member already covered by this bounded read
 // must not restart the presence effect or issue an extra server request.
 const selectAdminPresenceTargets = (uids: string[], selectedUid?: string) =>
@@ -136,10 +138,10 @@ type LivePresenceSummary = {
   lastSeenAt?: number;
   devices: DevicePresenceSummary[];
 };
-type ProviderKind = 'google' | 'email' | 'linked' | 'unknown' | 'deleted';
+type ProviderKind = 'google' | 'email' | 'apple' | 'linked' | 'unknown' | 'deleted';
 type ProviderFilter = 'all' | ProviderKind;
 type VerificationFilter = 'all' | 'verified' | 'unverified' | 'deleted';
-type AdminAction = 'setPresence' | 'forceLogout' | 'resetEmail' | 'deleteUser' | null;
+type AdminAction = 'setPresence' | 'forceLogout' | 'resetEmail' | 'deleteUser' | 'classifyAgent' | null;
 
 type ConfirmState = {
   isOpen: boolean;
@@ -283,11 +285,14 @@ const getProviderKind = (user: AppUserInfo): ProviderKind => {
   if (hasGoogle && hasPassword) return 'linked';
   if (hasGoogle) return 'google';
   if (hasPassword) return 'email';
+  if (providers.includes('apple.com')) return 'apple';
   return 'unknown';
 };
 
 const AuthAccountMark = ({ user }: { user: AppUserInfo }) => {
   const provider = getProviderKind(user);
+  if (isAgentMember(user)) return <span className="text-sm font-black text-amber-300" title="에이전트 테스트 계정">AI</span>;
+  if (provider === 'apple') return <span className="text-lg font-black text-zinc-200" title="Apple 가입">A</span>;
   if (provider === 'deleted') {
     return <UserRoundX className="w-5 h-5 text-red-300" />;
   }
@@ -374,6 +379,7 @@ const parseUserDocument = (uid: string, data: Record<string, any>, confirmedRead
     : null,
   adminPresenceStateAt: data.adminPresenceStateAt ? getTimestampMs(data.adminPresenceStateAt) : undefined,
   adminPresenceStateBy: data.adminPresenceStateBy || null,
+  adminAgentAccount: data.adminAgentAccount === true,
   providerIds: Array.isArray(data.providerIds) ? data.providerIds : [],
   emailVerified: typeof data.emailVerified === 'boolean' ? data.emailVerified : undefined,
   authDisabled: typeof data.authDisabled === 'boolean' ? data.authDisabled : undefined,
@@ -422,6 +428,7 @@ const ProviderBadge = ({ user }: { user: AppUserInfo }) => {
       className: 'border-violet-400/25 bg-violet-400/10 text-violet-300',
       symbol: <Mail className="w-3 h-3" />,
     },
+    apple: { label: 'Apple', className: 'border-white/20 bg-white/10 text-zinc-200', symbol: <span>A</span> },
     linked: {
       label: 'Google + 이메일',
       className: 'border-fuchsia-400/25 bg-fuchsia-400/10 text-fuchsia-300',
@@ -576,13 +583,12 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [hasMoreUsers, setHasMoreUsers] = useState(false);
   const [isBackfillingUsers, setIsBackfillingUsers] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [providerFilter, setProviderFilter] = useState<ProviderFilter>('all');
-  const [verificationFilter, setVerificationFilter] = useState<VerificationFilter>('all');
-  const [roleFilter, setRoleFilter] = useState<UserRole | 'all'>('all');
-  const [statusFilter, setStatusFilter] = useState<AccountStatus | 'all'>('all');
-  const [paymentFilter, setPaymentFilter] = useState<PaymentStatus | 'all'>('all');
-  const [presenceFilter, setPresenceFilter] = useState<'all' | 'loggedIn' | 'offline' | 'loggedOut' | 'unknown'>('all');
-  const [sortBy, setSortBy] = useState<'createdAt' | 'lastLoginAt'>('createdAt');
+  const [filters, setFilters] = useState(emptyMemberFilters);
+  const [dateRange, setDateRange] = useState(allDates);
+  const [displaySort, setDisplaySort] = useState<MemberSort>('joined');
+  const [pageSize, setPageSize] = useState(30);
+  const [pageIndex, setPageIndex] = useState(0);
+  const sortBy = 'createdAt' as const;
   const [selectedUser, setSelectedUser] = useState<AppUserInfo | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [detailRecordStatus, setDetailRecordStatus] = useState<'idle' | 'loading' | 'ready' | 'error' | 'missing'>('idle');
@@ -656,7 +662,6 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [hasPresenceSynced, setHasPresenceSynced] = useState(false);
   const [devicePresenceBackendSchemaReady, setDevicePresenceBackendSchemaReady] = useState(false);
   const [localPresenceDiagnostic, setLocalPresenceDiagnostic] = useState<PresenceDiagnostic | null>(() => readPresenceDiagnostic(auth.currentUser?.uid || ''));
-  const [visibleCount, setVisibleCount] = useState(ADMIN_PAGE_SIZE);
   const presenceGate = useRef(createAdminPresenceRequestGate());
   const presenceScope = useRef({ uid: auth.currentUser?.uid, isAdmin, epoch: 0 });
   if (presenceScope.current.uid !== auth.currentUser?.uid || presenceScope.current.isAdmin !== isAdmin) {
@@ -759,9 +764,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         setLastUserDoc(null);
         setCachedLastUserUid(cached.lastUserUid);
         setHasMoreUsers(cached.hasMoreUsers);
-        setVisibleCount(ADMIN_PAGE_SIZE);
+        setPageIndex(0);
         setIsLoading(false);
-        return;
+        if (!cached.stale) return;
       }
     }
 
@@ -783,7 +788,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       setLastUserDoc(nextLastUserDoc);
       setCachedLastUserUid(nextLastUserUid);
       setHasMoreUsers(nextHasMoreUsers);
-      setVisibleCount(ADMIN_PAGE_SIZE);
+      setPageIndex(0);
       persistUserList(nextUsers, nextHasMoreUsers, nextLastUserUid);
     } catch (error: any) {
       console.error('Failed to fetch users:', error);
@@ -835,7 +840,6 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       setLastUserDoc(nextLastUserDoc);
       setCachedLastUserUid(nextLastUserUid);
       setHasMoreUsers(nextHasMoreUsers);
-      setVisibleCount((count) => count + ADMIN_PAGE_SIZE);
       persistUserList(mergedUsers, nextHasMoreUsers, nextLastUserUid);
     } catch (error: any) {
       console.error('Failed to fetch more users:', error);
@@ -908,13 +912,14 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     if (latest) setSelectedUser(latest);
   }, [selectedUser?.uid, users, isDetailOpen]);
 
+  const countableUsers = useMemo(() => usersWithAuth.filter(u => !isAgentMember(u) || filters.provider.includes("agent")), [usersWithAuth, filters.provider]);
   const stats = useMemo(() => {
     let online = 0;
     let google = 0;
     let email = 0;
     let unverified = 0;
     let deleted = 0;
-    usersWithAuth.forEach((user) => {
+    countableUsers.forEach((user) => {
       const provider = getProviderKind(user);
       if (provider === 'deleted') deleted += 1;
       if (provider === 'google') google += 1;
@@ -923,48 +928,24 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       const presence = getPresenceState(user, livePresence[user.uid], presenceClock);
       if (presence === 'active' || presence === 'away' || presence === 'background') online += 1;
     });
-    return { total: usersWithAuth.length, online, google, email, unverified, deleted };
-  }, [livePresence, presenceClock, usersWithAuth]);
+    return { total: countableUsers.length, online, google, email, unverified, deleted };
+  }, [livePresence, presenceClock, countableUsers]);
 
-  const filteredUsers = useMemo(() => usersWithAuth.filter((user) => {
-    const keyword = searchTerm.trim().toLowerCase();
-    const provider = getProviderKind(user);
-    const matchesSearch = !keyword
-      || user.email?.toLowerCase().includes(keyword)
-      || user.uid.toLowerCase().includes(keyword)
-      || user.displayName?.toLowerCase().includes(keyword)
-      || user.nickname?.toLowerCase().includes(keyword);
-    const matchesProvider = providerFilter === 'all' || provider === providerFilter;
-    const matchesRole = roleFilter === 'all' || user.role === roleFilter;
-    const matchesStatus = statusFilter === 'all' || user.accountStatus === statusFilter;
-    const matchesPayment = paymentFilter === 'all' || user.paymentStatus === paymentFilter;
-    const presence = getPresenceState(user, livePresence[user.uid], presenceClock);
-    const matchesPresence = presenceFilter === 'all'
-      || (presenceFilter === 'loggedIn' && (presence === 'active' || presence === 'away' || presence === 'background'))
-      || (presenceFilter === 'offline' && presence === 'offline')
-      || (presenceFilter === 'loggedOut' && (presence === 'loggedOut' || presence === 'forced'))
-      || (presenceFilter === 'unknown' && presence === 'unknown');
-    const matchesVerification = verificationFilter === 'all'
-      || (verificationFilter === 'deleted' && provider === 'deleted')
-      || (verificationFilter === 'verified' && provider !== 'deleted' && (provider === 'google' || user.emailVerified === true))
-      || (verificationFilter === 'unverified' && provider !== 'deleted' && (provider === 'email' || provider === 'linked') && user.emailVerified === false);
-    return matchesSearch && matchesProvider && matchesRole && matchesStatus && matchesPayment && matchesPresence && matchesVerification;
-  }), [livePresence, paymentFilter, presenceClock, presenceFilter, providerFilter, roleFilter, searchTerm, statusFilter, usersWithAuth, verificationFilter]);
-
-  useEffect(() => {
-    setVisibleCount(ADMIN_PAGE_SIZE);
-  }, [paymentFilter, presenceFilter, providerFilter, roleFilter, searchTerm, sortBy, statusFilter, verificationFilter]);
-
-  const visibleUsers = useMemo(() => filteredUsers.slice(0, visibleCount), [filteredUsers, visibleCount]);
+  const filteredUsers = useMemo(() => sortMembers(countableUsers.filter(user =>
+    matchesMember(user, filters, searchTerm, dateRange, getPresenceState(user, livePresence[user.uid], presenceClock), livePresence[user.uid]?.devices || [])
+  ), displaySort, user => getRecentActivityAt(user, livePresence[user.uid]) || 0), [countableUsers, filters, searchTerm, dateRange, displaySort, livePresence, presenceClock]);
+  useEffect(() => { setPageIndex(0); }, [filters, searchTerm, dateRange, displaySort, pageSize]);
+  const effectivePage = Math.min(pageIndex, Math.max(0, Math.ceil(filteredUsers.length / pageSize) - 1));
+  const visibleUsers = useMemo(() => filteredUsers.slice(effectivePage * pageSize, (effectivePage + 1) * pageSize), [filteredUsers, effectivePage, pageSize]);
   const missingAuthTargets = selectMissingMemberAuthTargets(
-    visibleUsers.filter(user => getProviderKind(user) === 'unknown').map(user => user.uid),
-    activeListAuth?.records ?? new Map(),
+    visibleUsers.filter(user => { const raw = users.find(row => row.uid === user.uid); return raw && getProviderKind(raw) === 'unknown'; }).map(user => user.uid),
+    new Map([...(activeListAuth?.records ?? new Map<string, ListAuthRecord>())].filter(([, record]) => !record.exists || !record.providerIds.some(provider => ['password','google.com','apple.com'].includes(provider)))),
   );
   const confirmMissingListAuth = async () => {
     const callerUid = auth.currentUser?.uid;
     if (!callerUid || !isAdmin || !presenceScope.current.isAdmin || isDetailOpen || listAuthScanInFlight.current
       || detailMutationInFlight.current || isSaving || activeAdminAction || pendingDetailAuth.current.size > 0
-      || listAuthScan !== 'idle' || !missingAuthTargets.length) return;
+      || isLoading || isLoadingMore || isBackfillingUsers || !missingAuthTargets.length) return;
     const epoch = presenceScope.current.epoch;
     const sequence = ++listAuthScanSeq.current;
     const valid = () => presenceScope.current.isAdmin && presenceScope.current.epoch === epoch
@@ -972,15 +953,23 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     listAuthScanInFlight.current = true;
     setListAuthScan('running');
     try {
-      const callable = httpsCallable(functions, 'getAdminMemberAuthSnapshot');
+      const callable = httpsCallable(functions, 'syncAdminMemberAuthRecord');
       const result = await readMissingMemberAuth(missingAuthTargets, valid, async targetUid => {
         const response = await callable({ targetUid });
         const snapshot = parseAdminMemberAuthSnapshot(response.data, targetUid);
-        if (!snapshot) throw new Error('invalid Auth snapshot');
+        if (!snapshot || (snapshot.exists && (response.data as any)?.persisted !== true)) throw new Error('invalid Auth snapshot');
         return snapshot;
       });
       if (valid()) {
         // One atomic cache update: provider filters must not trigger a presence refresh per Auth response.
+        const updated = latestUsers.current.map(user => {
+          const record = result.records.get(user.uid);
+          return record?.exists ? applyListAuthRecord(user, record) : user;
+        });
+        latestUsers.current = updated;
+        setUsers(updated);
+        const meta = latestListMeta.current;
+        persistUserList(updated, meta.hasMoreUsers, meta.lastUserUid);
         rememberListAuthRecords(callerUid, epoch, result.records);
         setListAuthScan(result.failed ? 'error' : 'done');
       }
@@ -991,9 +980,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     }
   };
   const presenceTargetUids = useMemo(() => selectAdminPresenceTargets(
-    (presenceFilter === 'all' ? visibleUsers : usersWithAuth.slice(0, 50)).map((user) => user.uid),
+    (!filters.presence.length && !filters.device.length ? visibleUsers : countableUsers.slice(effectivePage * pageSize, effectivePage * pageSize + 50)).map((user) => user.uid),
     selectedUser?.uid,
-  ), [presenceFilter, selectedUser?.uid, usersWithAuth, visibleUsers]);
+  ), [filters.presence, filters.device, selectedUser?.uid, countableUsers, visibleUsers, effectivePage, pageSize]);
   const presenceTargetKey = presenceTargetUids.join('|');
   presenceLatestTarget.current = presenceTargetKey;
 
@@ -1345,6 +1334,13 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     try {
       const callable = httpsCallable(functions, functionName);
       await callable(payload);
+      if (action === 'classifyAgent' && presenceScope.current.epoch === mutationEpoch && auth.currentUser?.uid === mutationCallerUid) {
+        const next = latestUsers.current.map(row => row.uid === selectedUser.uid ? {...row, adminAgentAccount: payload.agent === true} : row);
+        latestUsers.current = next;
+        setUsers(next);
+        const meta = latestListMeta.current;
+        persistUserList(next, meta.hasMoreUsers, meta.lastUserUid);
+      }
       clearAuthLookup();
       // Auth-mutating actions invalidate the in-memory display hint, not the underlying member record.
       if (action === 'resetEmail' || action === 'deleteUser') {
@@ -1374,6 +1370,11 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     }
   };
 
+  const requestAgentClassification = () => {
+    if (!currentAdminIsMaster || !detailRecordReady.current || !selectedUser || normalizeStaffRole(selectedUser) || selectedUser.uid === auth.currentUser?.uid || selectedUser.authDeleted || selectedUser.authDeletedAt) return;
+    const agent = !isAgentMember(selectedUser);
+    setConfirmModal({ isOpen:true, title:agent?'에이전트 계정 지정':'에이전트 지정 해제', message:agent?'실제 개발용 테스트 계정임을 확인했습니다. 일반 회원 목록과 집계에서 제외합니다. 계정과 권한은 변경하지 않습니다.':'일반 회원 목록에 다시 표시합니다.', confirmLabel:'확인', tone:'brand', onConfirm:()=>runAdminCallable('classifyAgent','setAdminMemberAgentClassification',{targetUid:selectedUser.uid,agent},'계정 분류를 저장했습니다.') });
+  };
   const requestPresenceOverride = (state: 'offline' | 'loggedOut' | null) => {
     if (!detailRecordReady.current || !selectedUser) return;
     const label = state === 'offline' ? '오프라인' : state === 'loggedOut' ? '로그아웃' : '자동 판정';
@@ -1519,7 +1520,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       && !selectedUser.authDeletedAt
   );
 
-  const presenceCheckedCount = usersWithAuth.filter((user) => livePresence[user.uid]).length;
+  const presenceCheckedCount = countableUsers.filter((user) => livePresence[user.uid]).length;
 
   const metricCards = [
     { label: '불러온 회원', value: stats.total, icon: Users, className: 'text-white' },
@@ -1543,7 +1544,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         <div className="flex items-center gap-2">
           <button
             onClick={requestBackfillMissingUsers}
-            disabled={isBackfillingUsers}
+            disabled={isBackfillingUsers || listAuthScan === 'running' || Boolean(activeAdminAction)}
             className="hidden md:inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-2.5 text-xs font-black text-[var(--text-secondary)] hover:bg-white/[0.07] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             {isBackfillingUsers ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
@@ -1551,7 +1552,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           </button>
           <button
             onClick={() => { void fetchUsers(true); void fetchPresence(); }}
-            disabled={isLoading || isLoadingMore || isPresenceSyncing}
+            disabled={isLoading || isLoadingMore || isPresenceSyncing || listAuthScan === 'running' || Boolean(activeAdminAction)}
             className="inline-flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.045] px-4 py-2.5 text-xs font-black text-[var(--text-primary)] hover:bg-white/[0.08] disabled:opacity-50"
           >
             <RefreshCw className={cn('w-4 h-4', (isLoading || isLoadingMore || isPresenceSyncing) && 'animate-spin')} />
@@ -1572,58 +1573,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       </section>
 
       <section className="rounded-[26px] border border-white/10 bg-white/[0.028] p-3 md:p-4 shadow-[0_16px_50px_rgba(0,0,0,0.18)]">
-        <div className="flex flex-col xl:flex-row gap-3">
-          <div className="relative flex-1 min-w-0">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-            <input
-              value={searchTerm}
-              onChange={(event) => setSearchTerm(event.target.value)}
-              placeholder="불러온 회원에서 이름, 이메일, UID 검색"
-              className="w-full h-12 rounded-2xl border border-white/10 bg-black/20 pl-11 pr-4 text-sm text-[var(--text-primary)] outline-none transition focus:border-brand-orange/60 focus:bg-black/30"
-            />
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2 xl:w-auto">
-            <select value={providerFilter} onChange={(event) => setProviderFilter(event.target.value as ProviderFilter)} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
-              <option value="all">전체 가입 방식</option>
-              <option value="google">Google</option>
-              <option value="email">이메일</option>
-              <option value="linked">연결 계정</option>
-              <option value="unknown">확인 필요</option>
-              <option value="deleted">탈퇴 계정</option>
-            </select>
-            <select value={verificationFilter} onChange={(event) => setVerificationFilter(event.target.value as VerificationFilter)} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
-              <option value="all">전체 인증 상태</option>
-              <option value="verified">인증 완료</option>
-              <option value="unverified">미인증</option>
-              <option value="deleted">탈퇴됨</option>
-            </select>
-            <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as UserRole | 'all')} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
-              <option value="all">전체 등급</option>
-              {Object.entries(ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as AccountStatus | 'all')} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
-              <option value="all">전체 계정 상태</option>
-              {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <select value={paymentFilter} onChange={(event) => setPaymentFilter(event.target.value as PaymentStatus | 'all')} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
-              <option value="all">전체 결제 상태</option>
-              {Object.entries(PAYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <select value={presenceFilter} onChange={(event) => setPresenceFilter(event.target.value as typeof presenceFilter)} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none">
-              <option value="all">전체 접속 상태</option>
-              <option value="loggedIn">접속·자리비움</option>
-              <option value="offline">오프라인</option>
-              <option value="loggedOut">로그아웃</option>
-              <option value="unknown">미확인</option>
-            </select>
-            <select value={sortBy} onChange={(event) => setSortBy(event.target.value as 'createdAt' | 'lastLoginAt')} className="h-12 rounded-2xl border border-white/10 bg-black/20 px-3 text-xs font-bold text-[var(--text-primary)] outline-none col-span-2 md:col-span-1">
-              <option value="createdAt">가입일순</option>
-              <option value="lastLoginAt">최근 로그인 기록순</option>
-            </select>
-          </div>
-        </div>
+        <AdminMemberSearch filters={filters} onFilters={setFilters} search={searchTerm} onSearch={setSearchTerm} range={dateRange} onRange={setDateRange} sort={displaySort} onSort={setDisplaySort} pageSize={pageSize} onPageSize={setPageSize} />
         <div className="mt-3 grid gap-2 rounded-2xl border border-white/[0.08] bg-black/20 px-3 py-3 text-xs font-bold text-[var(--text-secondary)] md:grid-cols-[auto_1fr_auto] md:items-center">
-          <span>불러온 {usersWithAuth.length}명 중 검색 결과 {filteredUsers.length}명</span>
+          <span>불러온 {countableUsers.length}명 중 검색 결과 {filteredUsers.length}명</span>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="inline-flex items-center gap-2 text-emerald-300">
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1659,16 +1611,16 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           </div>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-          {listAuthScan === 'idle' && missingAuthTargets.length > 0 && (
-            <button type="button" onClick={() => void confirmMissingListAuth()} disabled={isDetailOpen || isSaving || Boolean(activeAdminAction) || pendingDetailAuthCount > 0}
+          {listAuthScan !== 'running' && missingAuthTargets.length > 0 && (
+            <button type="button" onClick={() => void confirmMissingListAuth()} disabled={isDetailOpen || isSaving || isLoading || isLoadingMore || isBackfillingUsers || Boolean(activeAdminAction) || pendingDetailAuthCount > 0}
               className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 font-bold text-zinc-200 hover:border-brand-orange/30 disabled:opacity-50">
               미확인 가입 방식 확인 ({missingAuthTargets.length}명)
             </button>
           )}
           {listAuthScan === 'running' && <span role="status">미확인 가입 방식 확인 중…</span>}
-          {listAuthScan === 'done' && <span role="status">가입 방식 확인 완료 · 현재 화면에 반영</span>}
+          {listAuthScan === 'done' && <span role="status">가입 방식 확인 완료 · 확인된 기록 저장</span>}
           {listAuthScan === 'error' && <span role="status">일부 가입 방식 확인 실패 · 개별 상세에서 확인할 수 있습니다.</span>}
-          {(listAuthScan !== 'idle' || missingAuthTargets.length > 0) && <span>현재 화면에서 1회만 확인 · 자동 반복 조회 없음</span>}
+          {(listAuthScan !== 'idle' || missingAuthTargets.length > 0) && <span>미확인 회원만 확인 및 저장 · 자동 반복 조회 없음</span>}
         </div>
       </section>
 
@@ -1734,26 +1686,12 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
             </button>
           );
         })}
-        {(visibleCount < filteredUsers.length || hasMoreUsers) && (
-          <button
-            type="button"
-            onClick={() => {
-              if (visibleCount < filteredUsers.length) {
-                setVisibleCount((count) => count + ADMIN_PAGE_SIZE);
-                return;
-              }
-              void fetchMoreUsers();
-            }}
-            disabled={isLoadingMore}
-            className="w-full rounded-[20px] border border-white/10 bg-white/[0.025] py-3 text-xs font-black text-zinc-300 hover:border-brand-orange/30 hover:text-brand-orange disabled:opacity-50"
-          >
-            {isLoadingMore
-              ? '다음 회원을 불러오는 중...'
-              : visibleCount < filteredUsers.length
-                ? `다음 ${Math.min(ADMIN_PAGE_SIZE, filteredUsers.length - visibleCount)}명 더 보기`
-                : `다음 ${ADMIN_PAGE_SIZE}명 서버에서 불러오기`}
-          </button>
-        )}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button type="button" disabled={effectivePage === 0 || listAuthScan === 'running'} onClick={() => setPageIndex(effectivePage - 1)} className="rounded-xl border border-white/10 px-4 py-2 text-xs disabled:opacity-35">이전</button>
+          <span className="text-xs text-zinc-400">{effectivePage+1} / {Math.max(1,Math.ceil(filteredUsers.length/pageSize))}</span>
+          <button type="button" disabled={(effectivePage+1)*pageSize>=filteredUsers.length || listAuthScan === 'running'} onClick={() => setPageIndex(effectivePage+1)} className="rounded-xl border border-white/10 px-4 py-2 text-xs disabled:opacity-35">다음</button>
+          {hasMoreUsers && <button type="button" disabled={isLoadingMore || listAuthScan === 'running'} onClick={() => void fetchMoreUsers()} className="rounded-xl border border-white/10 px-4 py-2 text-xs disabled:opacity-35">{isLoadingMore?'불러오는 중…':'다음 회원 서버에서 불러오기'}</button>}
+        </div>
       </section>
 
       <AnimatePresence>
@@ -1843,6 +1781,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
                 <section className={cn('rounded-3xl bg-white/[0.03] p-5', (selectedUser.authDeleted || selectedUser.authDeletedAt) && 'opacity-60 pointer-events-none')}>
                   <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-[0.12em] text-zinc-400"><Save className="w-4 h-4 text-zinc-500" />회원 설정</h3>
+                  {currentAdminIsMaster && !selectedIsProtected && <button type="button" disabled={detailRecordStatus !== 'ready' || isSaving || Boolean(activeAdminAction)} onClick={requestAgentClassification} className="mt-3 rounded-xl border border-white/10 px-3 py-2 text-xs text-amber-300 disabled:opacity-35">{isAgentMember(selectedUser) ? '에이전트 지정 해제' : '에이전트 계정 지정'}</button>}
                   <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="mb-2 block text-[10px] font-black text-zinc-500">회원 등급</label>

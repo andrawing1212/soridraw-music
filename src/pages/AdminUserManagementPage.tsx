@@ -58,6 +58,7 @@ import { USER_PROFILE_CACHE_EVENT, readUserProfileCache } from '../lib/userProfi
 import { readAdminUserListCache, writeAdminUserListCache } from '../lib/adminUserListCache';
 import { removeAdminStaffListCache } from '../lib/adminStaffListCache';
 import { parseAdminMemberAuthSnapshot, type AdminMemberAuthSnapshot } from '../lib/adminMemberAuthSnapshot1604';
+import { applyListAuthRecord, readMissingMemberAuth, selectMissingMemberAuthTargets, toListAuthRecord, type ListAuthRecord } from '../lib/adminMemberListAuth1604';
 
 const SORIDRAW_929_SINGLE_USER_PROFILE_SOURCE = true;
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -299,7 +300,7 @@ const AuthAccountMark = ({ user }: { user: AppUserInfo }) => {
     const isVerified = user.emailVerified === true;
     return (
       <span
-        className={cn('text-[18px] font-black tracking-[-0.04em]', isVerified ? 'text-pink-400' : 'text-white')}
+        className={cn('text-[18px] font-black tracking-[-0.04em]', isVerified ? 'text-violet-300' : 'text-violet-400')}
         title={user.emailVerified === undefined ? '이메일 인증 확인 필요' : isVerified ? '이메일 인증 기록' : '미인증 기록'}
         aria-label={user.emailVerified === undefined ? '이메일 인증 확인 필요' : isVerified ? '이메일 인증 기록' : '미인증 기록'}
       >
@@ -313,7 +314,7 @@ const AuthAccountMark = ({ user }: { user: AppUserInfo }) => {
     return (
       <span className="inline-flex items-center gap-0.5 text-[16px] font-black tracking-[-0.06em]" title="Google·이메일 연결 회원" aria-label="Google·이메일 연결 회원">
         <span className="text-sky-300">G</span>
-        <span className={isEmailVerified ? 'text-pink-400' : 'text-white'}>E</span>
+        <span className={isEmailVerified ? 'text-violet-300' : 'text-violet-400'}>E</span>
       </span>
     );
   }
@@ -610,6 +611,10 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     };
   }, [isAdmin, auth.currentUser?.uid]);
   const [authLookup, setAuthLookup] = useState<{ callerUid: string; snapshot: AdminMemberAuthSnapshot } | null>(null);
+  const [listAuthCache, setListAuthCache] = useState<{ callerUid: string; epoch: number; records: Map<string, ListAuthRecord> } | null>(null);
+  const [listAuthScan, setListAuthScan] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const listAuthScanInFlight = useRef(false);
+  const listAuthScanSeq = useRef(0);
   const [authLookupStatus, setAuthLookupStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const authLookupSeq = useRef(0);
   const authLookupInFlight = useRef<number | null>(null);
@@ -666,6 +671,10 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     setIsPresenceSyncing(false);
     setPresenceSyncError(null);
     setDevicePresenceBackendSchemaReady(false);
+    setListAuthCache(null);
+    setListAuthScan('idle');
+    listAuthScanInFlight.current = false;
+    listAuthScanSeq.current += 1;
   }, [auth.currentUser?.uid, isAdmin]);
   const detailHistoryRef = useRef(false);
   const editBaselineRef = useRef<EditForm | null>(null);
@@ -863,13 +872,36 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     };
   }, [isDetailOpen]);
 
-  const usersWithAuth = useMemo(() => users, [users]);
+  const activeListAuth = isAdmin && listAuthCache?.callerUid === auth.currentUser?.uid
+    && listAuthCache?.epoch === presenceScope.current.epoch ? listAuthCache : null;
+  const currentAuthUser = auth.currentUser;
+  const usersWithAuth = useMemo(() => users.map(user => {
+    const established = activeListAuth?.records.get(user.uid);
+    if (established) return applyListAuthRecord(user, established);
+    // The already authenticated administrator's own provider metadata is available locally.
+    // No reload or Auth endpoint call is needed for this row.
+    if (isAdmin && currentAuthUser && user.uid === currentAuthUser.uid && getProviderKind(user) === 'unknown') {
+      const providerIds = currentAuthUser.providerData.map(provider => provider.providerId);
+      if (providerIds.length) return applyListAuthRecord(user, { exists: true, providerIds, emailVerified: currentAuthUser.emailVerified });
+    }
+    return user;
+  }), [users, activeListAuth, currentAuthUser, isAdmin]);
+
+  const rememberListAuth = (callerUid: string, epoch: number, targetUid: string, record: ListAuthRecord) => {
+    if (!presenceScope.current.isAdmin || presenceScope.current.epoch !== epoch || auth.currentUser?.uid !== callerUid) return;
+    setListAuthCache(previous => {
+      if (!presenceScope.current.isAdmin || presenceScope.current.epoch !== epoch || auth.currentUser?.uid !== callerUid) return previous;
+      const records = new Map(previous?.callerUid === callerUid && previous.epoch === epoch ? previous.records : []);
+      records.set(targetUid, record);
+      return { callerUid, epoch, records };
+    });
+  };
 
   useEffect(() => {
     if (!selectedUser || isDetailOpen) return;
-    const latest = usersWithAuth.find((user) => user.uid === selectedUser.uid);
+    const latest = users.find((user) => user.uid === selectedUser.uid);
     if (latest) setSelectedUser(latest);
-  }, [selectedUser?.uid, usersWithAuth, isDetailOpen]);
+  }, [selectedUser?.uid, users, isDetailOpen]);
 
   const stats = useMemo(() => {
     let online = 0;
@@ -919,6 +951,35 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   }, [paymentFilter, presenceFilter, providerFilter, roleFilter, searchTerm, sortBy, statusFilter, verificationFilter]);
 
   const visibleUsers = useMemo(() => filteredUsers.slice(0, visibleCount), [filteredUsers, visibleCount]);
+  const missingAuthTargets = selectMissingMemberAuthTargets(
+    visibleUsers.filter(user => getProviderKind(user) === 'unknown').map(user => user.uid),
+    activeListAuth?.records ?? new Map(),
+  );
+  const confirmMissingListAuth = async () => {
+    const callerUid = auth.currentUser?.uid;
+    if (!callerUid || !isAdmin || !presenceScope.current.isAdmin || isDetailOpen || listAuthScanInFlight.current
+      || listAuthScan !== 'idle' || !missingAuthTargets.length) return;
+    const epoch = presenceScope.current.epoch;
+    const sequence = ++listAuthScanSeq.current;
+    const valid = () => presenceScope.current.isAdmin && presenceScope.current.epoch === epoch
+      && auth.currentUser?.uid === callerUid && listAuthScanSeq.current === sequence;
+    listAuthScanInFlight.current = true;
+    setListAuthScan('running');
+    try {
+      const callable = httpsCallable(functions, 'getAdminMemberAuthSnapshot');
+      const result = await readMissingMemberAuth(missingAuthTargets, valid, async targetUid => {
+        const response = await callable({ targetUid });
+        const snapshot = parseAdminMemberAuthSnapshot(response.data, targetUid);
+        if (!snapshot) throw new Error('invalid Auth snapshot');
+        return snapshot;
+      }, (targetUid, record) => rememberListAuth(callerUid, epoch, targetUid, record));
+      if (valid()) setListAuthScan(result.failed ? 'error' : 'done');
+    } catch {
+      if (valid()) setListAuthScan('error');
+    } finally {
+      if (valid()) listAuthScanInFlight.current = false;
+    }
+  };
   const presenceTargetUids = useMemo(() => selectAdminPresenceTargets(
     (presenceFilter === 'all' ? visibleUsers : usersWithAuth.slice(0, 50)).map((user) => user.uid),
     selectedUser?.uid,
@@ -1049,7 +1110,10 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
 
   const openDetail = (user: AppUserInfo) => {
     const callerUid = auth.currentUser?.uid;
-    if (!isAdmin || !callerUid || detailMutationInFlight.current || isSaving || activeAdminAction) return;
+    if (!isAdmin || !callerUid || listAuthScanInFlight.current || detailMutationInFlight.current || isSaving || activeAdminAction) return;
+    const sourceUser = latestUsers.current.find(item => item.uid === user.uid);
+    if (!sourceUser) return;
+    user = sourceUser;
     const scope = detailReadSession.current.open(callerUid, user.uid);
     if (!scope) return;
     detailRecordReady.current = false;
@@ -1234,7 +1298,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const requestActualAuthSnapshot = async (scope: DetailScope | null = detailReadSession.current.current()) => {
     if (!scope || !detailReadSession.current.matches(scope) || !presenceScope.current.isAdmin || auth.currentUser?.uid !== scope.callerUid || authLookupInFlight.current !== null) return;
     const { targetUid, callerUid } = scope;
-    const valid = () => detailReadSession.current.matches(scope) && presenceScope.current.isAdmin && auth.currentUser?.uid === callerUid;
+    const epoch = presenceScope.current.epoch;
+    const valid = () => detailReadSession.current.matches(scope) && presenceScope.current.isAdmin && presenceScope.current.epoch === epoch && auth.currentUser?.uid === callerUid;
     const seq = ++authLookupSeq.current;
     authLookupInFlight.current = seq;
     setAuthLookup(null);
@@ -1246,6 +1311,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       const snapshot = parseAdminMemberAuthSnapshot(response.data, targetUid);
       if (!snapshot) throw new Error('invalid Auth snapshot');
       setAuthLookup({ callerUid, snapshot });
+      rememberListAuth(callerUid, epoch, targetUid, toListAuthRecord(snapshot));
       setAuthLookupStatus('idle');
     } catch {
       if (seq === authLookupSeq.current && valid()) setAuthLookupStatus('error');
@@ -1264,6 +1330,15 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       const callable = httpsCallable(functions, functionName);
       await callable(payload);
       clearAuthLookup();
+      // Auth-mutating actions invalidate the in-memory display hint, not the underlying member record.
+      if (action === 'resetEmail' || action === 'deleteUser') {
+        setListAuthCache(previous => {
+          if (!previous || previous.callerUid !== auth.currentUser?.uid || !previous.records.has(selectedUser.uid)) return previous;
+          const records = new Map(previous.records);
+          records.delete(selectedUser.uid);
+          return { ...previous, records };
+        });
+      }
       if (action === 'forceLogout' || action === 'resetEmail' || action === 'deleteUser') {
         const signalControlRevision = httpsCallable(functions, 'adminSignalUserControlRevision');
         void signalControlRevision({ targetUid: selectedUser.uid, reason: action }).catch((error) => {
@@ -1534,7 +1609,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="inline-flex items-center gap-2 text-emerald-300">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              회원 문서의 인증 기록 · 실시간 Auth 조회 아님
+              가입 방식: 확인된 Auth 및 회원 기록
             </span>
             <span className={cn('inline-flex items-center gap-2', presenceSyncError ? 'text-amber-300' : hasPresenceSynced ? 'text-sky-300' : 'text-zinc-300')}>
               {isPresenceSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : presenceSyncError ? <AlertCircle className="w-3.5 h-3.5" /> : hasPresenceSynced ? <Activity className="w-3.5 h-3.5" /> : <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -1550,7 +1625,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           <div className="flex flex-wrap items-center justify-between gap-2 md:justify-end">
             {currentAdminUser && <PresenceBadge user={currentAdminUser} livePresence={currentAdminLive} displayMode={presenceDisplayMode} />}
             <label className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-black text-zinc-300">
-              <span className="whitespace-nowrap">자동 갱신</span>
+              <span className="whitespace-nowrap">접속 자동 갱신</span>
               <select
                 value={presenceRefreshIntervalMs}
                 onChange={(event) => setPresenceRefreshIntervalMs(Number(event.target.value) as AdminPresenceRefreshInterval)}
@@ -1562,8 +1637,20 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
                 ))}
               </select>
             </label>
-            <button type="button" onClick={() => void fetchPresence()} disabled={isPresenceSyncing} className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-black text-zinc-200 hover:border-brand-orange/30 hover:text-brand-orange disabled:opacity-50">지금 확인</button>
+            <button type="button" onClick={() => void fetchPresence()} disabled={isPresenceSyncing} className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-black text-zinc-200 hover:border-brand-orange/30 hover:text-brand-orange disabled:opacity-50">접속 확인</button>
           </div>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+          {listAuthScan === 'idle' && missingAuthTargets.length > 0 && (
+            <button type="button" onClick={() => void confirmMissingListAuth()} disabled={isDetailOpen}
+              className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 font-bold text-zinc-200 hover:border-brand-orange/30 disabled:opacity-50">
+              미확인 가입 방식 확인 ({missingAuthTargets.length}명)
+            </button>
+          )}
+          {listAuthScan === 'running' && <span role="status">미확인 가입 방식 확인 중…</span>}
+          {listAuthScan === 'done' && <span role="status">가입 방식 확인 완료 · 현재 화면에 반영</span>}
+          {listAuthScan === 'error' && <span role="status">일부 가입 방식 확인 실패 · 개별 상세에서 확인할 수 있습니다.</span>}
+          {(listAuthScan !== 'idle' || missingAuthTargets.length > 0) && <span>현재 화면에서 1회만 확인 · 자동 반복 조회 없음</span>}
         </div>
       </section>
 
@@ -1596,6 +1683,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
             <button
               key={user.uid}
               onClick={() => openDetail(user)}
+              disabled={listAuthScan === 'running'}
               className="group w-full rounded-[22px] border border-white/10 bg-gradient-to-r from-white/[0.045] to-white/[0.018] p-4 text-left transition duration-200 hover:-translate-y-0.5 hover:border-brand-orange/35 hover:bg-white/[0.065] hover:shadow-[0_18px_45px_rgba(0,0,0,0.22)]"
             >
               <div className="flex items-center gap-3 md:gap-4">

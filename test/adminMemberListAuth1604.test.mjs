@@ -30,24 +30,24 @@ test('only distinct unchecked visible targets, hard cap 12', () => {
   assert.equal(new Set(targets).size, 12);
 });
 test('one sequential lookup per UID with no retries or extra metadata', async () => {
-  const calls = [], result = [];
-  const status = await readMissingMemberAuth(['a', 'a', 'b'], () => true, async uid => { calls.push(uid); return record(uid); }, (uid, data) => result.push([uid, data]));
+  const calls = [];
+  const status = await readMissingMemberAuth(['a', 'a', 'b'], () => true, async uid => { calls.push(uid); return record(uid); });
   assert.deepEqual(calls, ['a', 'b']);
-  assert.equal(status.checked, 2);
-  assert.deepEqual(result.map(([uid, data]) => [uid, Object.keys(data)]), [['a', ['exists','providerIds','emailVerified']], ['b', ['exists','providerIds','emailVerified']]]);
+  assert.equal(status.records.size, 2);
+  assert.deepEqual([...status.records].map(([uid, data]) => [uid, Object.keys(data)]), [['a', ['exists','providerIds','emailVerified']], ['b', ['exists','providerIds','emailVerified']]]);
 });
 test('scope change rejects late response and prevents subsequent requests', async () => {
-  let valid = true; const calls = [], accepted = [];
-  await readMissingMemberAuth(['a', 'b'], () => valid, async uid => { calls.push(uid); valid = false; return record(uid); }, uid => accepted.push(uid));
-  assert.deepEqual(calls, ['a']);
-  assert.deepEqual(accepted, []);
+  let valid = true; const calls = [];
+  const status = await readMissingMemberAuth(['a', 'b', 'c'], () => valid, async uid => { calls.push(uid); if (uid === 'b') valid = false; return record(uid); });
+  assert.deepEqual(calls, ['a', 'b']);
+  assert.equal(status.records.size, 0);
 });
 test('failure or wrong target stops all remaining reads', async () => {
   for (const lookup of [async () => { throw Error('denied'); }, async () => record('wrong')]) {
-    let calls = 0, accepted = 0;
-    const status = await readMissingMemberAuth(['a','b'], () => true, async () => { calls++; return lookup(); }, () => accepted++);
-    assert.deepEqual(status, {checked: 0, failed: true});
-    assert.equal(calls, 1); assert.equal(accepted, 0);
+    let calls = 0;
+    const status = await readMissingMemberAuth(['a','b'], () => true, async () => { calls++; return lookup(); });
+    assert.equal(status.failed, true);
+    assert.equal(calls, 1); assert.equal(status.records.size, 0);
   }
 });
 test('UI reuses scoped detail result, does not persist overlay, and manual scan is explicitly triggered', () => {
@@ -60,4 +60,27 @@ test('UI reuses scoped detail result, does not persist overlay, and manual scan 
   assert.match(src, /isVerified \? 'text-violet-300' : 'text-violet-400'/);
   assert.match(src, /isEmailVerified \? 'text-violet-300' : 'text-violet-400'/);
   assert.doesNotMatch(src, /persistUserList\(usersWithAuth|localStorage\.setItem\([^\n]*listAuth/i);
+});
+
+test('partial result returned as a single map, failure stops further reads', async () => {
+  const calls = [];
+  const status = await readMissingMemberAuth(['a', 'b', 'c'], () => true, async uid => {
+    calls.push(uid);
+    if (uid === 'b') throw Error('offline');
+    return record(uid);
+  });
+  assert.deepEqual(calls, ['a', 'b']);
+  assert.equal(status.failed, true);
+  assert.deepEqual([...status.records.keys()], ['a']);
+});
+test('manual scan publishes one result map and guards detail reads/mutations', () => {
+  const src = readFileSync(new URL('../src/pages/AdminUserManagementPage.tsx', import.meta.url), 'utf8');
+  const scan = src.slice(src.indexOf('const confirmMissingListAuth'), src.indexOf('const presenceTargetUids'));
+  assert.match(scan, /detailMutationInFlight\.current \|\| isSaving \|\| activeAdminAction \|\| pendingDetailAuth\.current\.size > 0/);
+  assert.equal((scan.match(/rememberListAuthRecords\(/g) || []).length, 1);
+  assert.match(scan, /if \(valid\(\)\) \{[\s\S]*rememberListAuthRecords\(callerUid, epoch, result.records\)/);
+  assert.doesNotMatch(scan, /rememberListAuth\(/);
+  assert.match(src, /pendingDetailAuth\.current\.add\(seq\)/);
+  assert.match(src, /pendingDetailAuth\.current\.delete\(seq\)/);
+  assert.match(src, /previous\.epoch !== mutationEpoch/);
 });

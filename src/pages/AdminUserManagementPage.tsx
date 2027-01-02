@@ -618,6 +618,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const [authLookupStatus, setAuthLookupStatus] = useState<'idle' | 'loading' | 'error'>('idle');
   const authLookupSeq = useRef(0);
   const authLookupInFlight = useRef<number | null>(null);
+  // Closing a modal invalidates its response but cannot cancel an outstanding callable.
+  const pendingDetailAuth = useRef(new Set<number>());
+  const [pendingDetailAuthCount, setPendingDetailAuthCount] = useState(0);
   const clearAuthLookup = () => {
     authLookupSeq.current += 1;
     authLookupInFlight.current = null;
@@ -887,15 +890,17 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     return user;
   }), [users, activeListAuth, currentAuthUser, isAdmin]);
 
-  const rememberListAuth = (callerUid: string, epoch: number, targetUid: string, record: ListAuthRecord) => {
-    if (!presenceScope.current.isAdmin || presenceScope.current.epoch !== epoch || auth.currentUser?.uid !== callerUid) return;
+  const rememberListAuthRecords = (callerUid: string, epoch: number, incoming: ReadonlyMap<string, ListAuthRecord>) => {
+    if (!incoming.size || !presenceScope.current.isAdmin || presenceScope.current.epoch !== epoch || auth.currentUser?.uid !== callerUid) return;
     setListAuthCache(previous => {
       if (!presenceScope.current.isAdmin || presenceScope.current.epoch !== epoch || auth.currentUser?.uid !== callerUid) return previous;
       const records = new Map(previous?.callerUid === callerUid && previous.epoch === epoch ? previous.records : []);
-      records.set(targetUid, record);
+      incoming.forEach((record, targetUid) => records.set(targetUid, record));
       return { callerUid, epoch, records };
     });
   };
+  const rememberListAuth = (callerUid: string, epoch: number, targetUid: string, record: ListAuthRecord) =>
+    rememberListAuthRecords(callerUid, epoch, new Map([[targetUid, record]]));
 
   useEffect(() => {
     if (!selectedUser || isDetailOpen) return;
@@ -958,6 +963,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
   const confirmMissingListAuth = async () => {
     const callerUid = auth.currentUser?.uid;
     if (!callerUid || !isAdmin || !presenceScope.current.isAdmin || isDetailOpen || listAuthScanInFlight.current
+      || detailMutationInFlight.current || isSaving || activeAdminAction || pendingDetailAuth.current.size > 0
       || listAuthScan !== 'idle' || !missingAuthTargets.length) return;
     const epoch = presenceScope.current.epoch;
     const sequence = ++listAuthScanSeq.current;
@@ -972,8 +978,12 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         const snapshot = parseAdminMemberAuthSnapshot(response.data, targetUid);
         if (!snapshot) throw new Error('invalid Auth snapshot');
         return snapshot;
-      }, (targetUid, record) => rememberListAuth(callerUid, epoch, targetUid, record));
-      if (valid()) setListAuthScan(result.failed ? 'error' : 'done');
+      });
+      if (valid()) {
+        // One atomic cache update: provider filters must not trigger a presence refresh per Auth response.
+        rememberListAuthRecords(callerUid, epoch, result.records);
+        setListAuthScan(result.failed ? 'error' : 'done');
+      }
     } catch {
       if (valid()) setListAuthScan('error');
     } finally {
@@ -1302,6 +1312,8 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
     const valid = () => detailReadSession.current.matches(scope) && presenceScope.current.isAdmin && presenceScope.current.epoch === epoch && auth.currentUser?.uid === callerUid;
     const seq = ++authLookupSeq.current;
     authLookupInFlight.current = seq;
+    pendingDetailAuth.current.add(seq);
+    setPendingDetailAuthCount(pendingDetailAuth.current.size);
     setAuthLookup(null);
     setAuthLookupStatus('loading');
     try {
@@ -1317,11 +1329,15 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       if (seq === authLookupSeq.current && valid()) setAuthLookupStatus('error');
     } finally {
       if (authLookupInFlight.current === seq) authLookupInFlight.current = null;
+      pendingDetailAuth.current.delete(seq);
+      setPendingDetailAuthCount(pendingDetailAuth.current.size);
     }
   };
 
   const runAdminCallable = async (action: Exclude<AdminAction, null>, functionName: string, payload: Record<string, unknown>, successMessage: string) => {
     if (detailMutationInFlight.current || !detailRecordReady.current || !selectedUser) return;
+    const mutationCallerUid = auth.currentUser?.uid;
+    const mutationEpoch = presenceScope.current.epoch;
     detailMutationInFlight.current = true;
     closeConfirm();
     setActiveAdminAction(action);
@@ -1333,7 +1349,9 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
       // Auth-mutating actions invalidate the in-memory display hint, not the underlying member record.
       if (action === 'resetEmail' || action === 'deleteUser') {
         setListAuthCache(previous => {
-          if (!previous || previous.callerUid !== auth.currentUser?.uid || !previous.records.has(selectedUser.uid)) return previous;
+          if (!previous || previous.callerUid !== mutationCallerUid || previous.epoch !== mutationEpoch
+            || presenceScope.current.epoch !== mutationEpoch || auth.currentUser?.uid !== mutationCallerUid
+            || !previous.records.has(selectedUser.uid)) return previous;
           const records = new Map(previous.records);
           records.delete(selectedUser.uid);
           return { ...previous, records };
@@ -1609,7 +1627,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="inline-flex items-center gap-2 text-emerald-300">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              가입 방식: 확인된 Auth 및 회원 기록
+              가입 방식: 확인 시점 Auth 및 회원 기록
             </span>
             <span className={cn('inline-flex items-center gap-2', presenceSyncError ? 'text-amber-300' : hasPresenceSynced ? 'text-sky-300' : 'text-zinc-300')}>
               {isPresenceSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : presenceSyncError ? <AlertCircle className="w-3.5 h-3.5" /> : hasPresenceSynced ? <Activity className="w-3.5 h-3.5" /> : <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -1642,7 +1660,7 @@ export default function AdminUserManagementPage({ isAdmin: isAdminProp }: { isAd
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
           {listAuthScan === 'idle' && missingAuthTargets.length > 0 && (
-            <button type="button" onClick={() => void confirmMissingListAuth()} disabled={isDetailOpen}
+            <button type="button" onClick={() => void confirmMissingListAuth()} disabled={isDetailOpen || isSaving || Boolean(activeAdminAction) || pendingDetailAuthCount > 0}
               className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 font-bold text-zinc-200 hover:border-brand-orange/30 disabled:opacity-50">
               미확인 가입 방식 확인 ({missingAuthTargets.length}명)
             </button>

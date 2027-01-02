@@ -23,26 +23,25 @@ export function selectMissingMemberAuthTargets(
   return [...new Set(visibleUnknownUids)].filter(uid => !checked.has(uid)).slice(0, MAX_MANUAL_MEMBER_AUTH_LOOKUPS);
 }
 
-// Explicit one-shot request; no timers, batches, automatic retries or new writes.
-// Abort on scope loss or first failure. Never deliver a late response.
+// Explicit one-shot request; no timers, automatic retries or new writes.
+// Collect results without publishing per-member UI state. Keep partial success
+// only for the still-valid scope, and let the caller publish the map once.
 export async function readMissingMemberAuth(
   targets: string[],
   valid: () => boolean,
   lookup: (uid: string) => Promise<AdminMemberAuthSnapshot>,
-  accept: (uid: string, record: ListAuthRecord) => void,
-): Promise<{ checked: number; failed: boolean }> {
-  let checked = 0;
+): Promise<{ records: Map<string, ListAuthRecord>; failed: boolean }> {
+  const records = new Map<string, ListAuthRecord>();
   for (const uid of [...new Set(targets)].slice(0, MAX_MANUAL_MEMBER_AUTH_LOOKUPS)) {
-    if (!valid()) break;
+    if (!valid()) return { records: new Map(), failed: false };
     try {
       const snapshot = await lookup(uid);
-      if (!valid()) break;
-      if (snapshot.targetUid !== uid) return { checked, failed: true };
-      accept(uid, toListAuthRecord(snapshot));
-      checked++;
+      if (!valid()) return { records: new Map(), failed: false };
+      if (snapshot.targetUid !== uid) return { records, failed: true };
+      records.set(uid, toListAuthRecord(snapshot));
     } catch {
-      return { checked, failed: true };
+      return { records: valid() ? records : new Map(), failed: true };
     }
   }
-  return { checked, failed: false };
+  return { records: valid() ? records : new Map(), failed: false };
 }

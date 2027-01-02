@@ -1,3 +1,3 @@
-mode=preflight
+mode=deploy
 source_sha=558dabf84dd7c4f747fe37ea62377f0eaf8ec2cb
-confirm=
+confirm=getAdminMemberAuthSnapshot

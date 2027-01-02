@@ -77,7 +77,7 @@ test('partial result returned as a single map, failure stops further reads', asy
 });
 test('manual scan publishes one result map and guards detail reads/mutations', () => {
   const src = readFileSync(new URL('../src/pages/AdminUserManagementPage.tsx', import.meta.url), 'utf8');
-  const scan = src.slice(src.indexOf('const confirmMissingListAuth'), src.indexOf('const presenceTargetUids'));
+  const scan = src.slice(src.indexOf('const confirmMissingListAuth'), src.indexOf('const fetchPresence'));
   assert.match(scan, /detailMutationInFlight\.current \|\| isSaving \|\| activeAdminAction \|\| pendingDetailAuth\.current\.size > 0/);
   assert.equal((scan.match(/rememberListAuthRecords\(/g) || []).length, 1);
   assert.match(scan, /if \(valid\(\)\) \{[\s\S]*rememberListAuthRecords\(callerUid, epoch, result.records\)/);
